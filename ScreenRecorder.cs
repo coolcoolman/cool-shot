@@ -51,10 +51,21 @@ namespace SnapShot
         private static readonly Guid MF_MT_FRAME_RATE = new Guid("c459a2e8-3d2c-4e44-b132-fee5156c7bb0");
         private static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new Guid("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
         private static readonly Guid MF_MT_DEFAULT_STRIDE = new Guid("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
+        private static readonly Guid MF_MT_YUV_MATRIX = new Guid("3e23d450-2c75-4d25-a00e-b91670d12327");
+        private static readonly Guid MF_MT_VIDEO_PRIMARIES = new Guid("dbfbe4d7-0740-4ee0-8192-850ab0e21935");
+        private static readonly Guid MF_MT_TRANSFER_FUNCTION = new Guid("5fb0fce9-be5c-4935-a811-ecdb56f108c8");
+        private static readonly Guid MF_MT_VIDEO_NOMINAL_RANGE = new Guid("c21b8ee5-b956-4071-8daf-325edf5cab11");
+        private static readonly Guid MF_MT_MPEG2_PROFILE = new Guid("ad76a80b-2d5c-4e0b-b1ae-643475e0c21f");
         private static readonly Guid MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS = new Guid("a634a91c-822b-41b9-a494-4de4643612b0");
         private static readonly Guid MF_SINK_WRITER_DISABLE_THROTTLING = new Guid("08b845d8-2b74-4afe-9d53-be16d2d5ae4e");
 
         private const int MFVideoInterlace_Progressive = 2;
+        private const uint MFVideoTransferMatrix_BT709 = 1;
+        private const uint MFVideoPrimaries_BT709 = 2;
+        private const uint MFVideoTransFunc_709 = 5;
+        private const uint MFNominalRange_0_255 = 1;
+        private const uint MFNominalRange_16_235 = 2;
+        private const uint eAVEncH264VProfile_Main = 77;
 
         [DllImport("mfplat.dll", ExactSpelling = true)]
         private static extern int MFStartup(uint version, uint dwFlags);
@@ -271,6 +282,11 @@ namespace SnapShot
                 Guid gFrameSize = MF_MT_FRAME_SIZE;
                 Guid gFrameRate = MF_MT_FRAME_RATE;
                 Guid gPar = MF_MT_PIXEL_ASPECT_RATIO;
+                Guid gMatrix = MF_MT_YUV_MATRIX;
+                Guid gPrim = MF_MT_VIDEO_PRIMARIES;
+                Guid gTrans = MF_MT_TRANSFER_FUNCTION;
+                Guid gRange = MF_MT_VIDEO_NOMINAL_RANGE;
+                Guid gProfile = MF_MT_MPEG2_PROFILE;
 
                 CheckHr(outType.SetGUID(ref gMajor, ref gVideo), "SetGUID(major out)");
                 CheckHr(outType.SetGUID(ref gSub, ref gH264), "SetGUID(h264)");
@@ -279,6 +295,12 @@ namespace SnapShot
                 CheckHr(outType.SetUINT64(ref gFrameSize, Pack2UInt32((uint)_width, (uint)_height)), "SetUINT64(frameSize out)");
                 CheckHr(outType.SetUINT64(ref gFrameRate, Pack2UInt32((uint)_fps, 1)), "SetUINT64(frameRate out)");
                 CheckHr(outType.SetUINT64(ref gPar, Pack2UInt32(1, 1)), "SetUINT64(par out)");
+                // 明确写入 BT.709 + TV Range + H.264 Main Profile，避免浏览器/播放器按错色彩矩阵解码发粉/偏色
+                outType.SetUINT32(ref gMatrix, MFVideoTransferMatrix_BT709);
+                outType.SetUINT32(ref gPrim, MFVideoPrimaries_BT709);
+                outType.SetUINT32(ref gTrans, MFVideoTransFunc_709);
+                outType.SetUINT32(ref gRange, MFNominalRange_16_235);
+                outType.SetUINT32(ref gProfile, eAVEncH264VProfile_Main);
                 CheckHr(_writer.AddStream(outType, out _streamIndex), "AddStream");
 
                 // 输入流：标准 Top-Down RGB32（与 ScreenRegionCapturer 直接输出一致，零翻转极速拷贝）
@@ -293,6 +315,9 @@ namespace SnapShot
                 CheckHr(inType.SetUINT64(ref gFrameRate, Pack2UInt32((uint)_fps, 1)), "SetUINT64(frameRate in)");
                 CheckHr(inType.SetUINT64(ref gPar, Pack2UInt32(1, 1)), "SetUINT64(par in)");
                 CheckHr(inType.SetUINT32(ref gStride, (uint)_stride), "SetUINT32(stride in)");
+                inType.SetUINT32(ref gPrim, MFVideoPrimaries_BT709);
+                inType.SetUINT32(ref gTrans, MFVideoTransFunc_709);
+                inType.SetUINT32(ref gRange, MFNominalRange_0_255);
                 CheckHr(_writer.SetInputMediaType(_streamIndex, inType, null), "SetInputMediaType");
 
                 CheckHr(_writer.BeginWriting(), "BeginWriting");
@@ -311,7 +336,57 @@ namespace SnapShot
         }
 
         /// <summary>
-        /// 写入一帧 Top-Down RGB32 原始像素（内部自动垂直翻转适配 RGB32 底向上兼容性，极速 memcpy）。
+        /// 零托管拷贝：直接从非托管 Top-Down RGB32 指针写入 Media Foundation 编码缓冲（省掉每帧 16MB 二次拷贝）。
+        /// </summary>
+        public void WriteFrameFromPtr(IntPtr srcPtr, int srcStride, long timestampHns, long durationHns)
+        {
+            if (_disposed || _finalized || _writer == null || srcPtr == IntPtr.Zero) return;
+            uint bufLen = (uint)(_stride * _height);
+            IMFMediaBuffer buf = null;
+            IMFSample sample = null;
+            try
+            {
+                CheckHr(MFCreateMemoryBuffer(bufLen, out buf), "MFCreateMemoryBuffer");
+                IntPtr pData;
+                uint maxLen, curLen;
+                CheckHr(buf.Lock(out pData, out maxLen, out curLen), "buf.Lock");
+                try
+                {
+                    int copyLen = Math.Min(_stride, srcStride);
+                    if (copyLen == _stride && srcStride == _stride)
+                    {
+                        NativeMethods.RtlMoveMemory(pData, srcPtr, new UIntPtr(bufLen));
+                    }
+                    else
+                    {
+                        for (int y = 0; y < _height; y++)
+                        {
+                            NativeMethods.RtlMoveMemory(IntPtr.Add(pData, y * _stride), IntPtr.Add(srcPtr, y * srcStride), new UIntPtr((uint)copyLen));
+                        }
+                    }
+                }
+                finally
+                {
+                    buf.Unlock();
+                }
+                CheckHr(buf.SetCurrentLength(bufLen), "SetCurrentLength");
+
+                CheckHr(MFCreateSample(out sample), "MFCreateSample");
+                CheckHr(sample.AddBuffer(buf), "AddBuffer");
+                CheckHr(sample.SetSampleTime(timestampHns), "SetSampleTime");
+                CheckHr(sample.SetSampleDuration(durationHns > 0 ? durationHns : _frameDurationHns), "SetSampleDuration");
+                CheckHr(_writer.WriteSample(_streamIndex, sample), "WriteSample");
+                _hasSample = true;
+            }
+            finally
+            {
+                if (sample != null) Marshal.ReleaseComObject(sample);
+                if (buf != null) Marshal.ReleaseComObject(buf);
+            }
+        }
+
+        /// <summary>
+        /// 写入一帧 Top-Down RGB32 原始像素（保留给数组调用场景，单次极速拷贝）。
         /// </summary>
         public void WriteFrameTopDown(byte[] srcBgrx, int srcStride, long timestampHns, long durationHns)
         {
@@ -398,78 +473,78 @@ namespace SnapShot
     }
 
     /// <summary>
-    /// 零第三方依赖 GIF89a 动画编码器（NETSCAPE2.0 无限循环 + 8-8-4/6-7-6 色彩量化 + LZW 压缩 + 帧间差异裁剪）。
+    /// 零第三方依赖高质量 GIF89a 动画编码器：
+    /// 自适应 256 色加权 Median Cut 调色板（支持 Global + 按需 Local Color Table）
+    /// + Redmean 感知色差懒加载 LUT + 双线性缩放 + 温和误差扩散抖动 + 开放寻址哈希 LZW + 帧间差异裁剪。
     /// </summary>
     internal sealed class AnimatedGifEncoder : IDisposable
     {
         private readonly Stream _out;
         private readonly int _width;
         private readonly int _height;
-        private readonly byte[] _palette; // 256 * 3 RGB
-        private readonly byte[] _lookup;  // 32*32*32 -> palette index
-        private byte[] _prevIndices;
+        // 严格分离 Global Color Table（永不修改）与 Local Color Table（按帧独立），
+        // 彻底杜绝 Local Color Table 覆盖全局表导致后续 packed=0x00 帧索引错乱变色！
+        private readonly byte[] _globalPalette;  // 256 * 3 RGB（第 0 帧写入文件头后永久只读）
+        private int _globalPaletteSize = 256;
+        private readonly short[] _globalLookup;  // 32*32*32 -> global palette index
+        private readonly byte[] _localPalette;   // 256 * 3 RGB（仅用于 hasLocalTable=true 的单帧）
+        private readonly short[] _localLookup;   // 32*32*32 -> local palette index
+        private byte[] _prevRgb;         // 上一帧缩放后的 24bpp RGB（用于差异检测）
+        private byte[] _curRgb;          // 当前帧缩放后的 24bpp RGB（复用缓冲区）
+        private int[] _errCurR, _errCurG, _errCurB;
+        private int[] _errNxtR, _errNxtG, _errNxtB;
+        private readonly int[] _htKey = new int[8192];
+        private readonly int[] _htVal = new int[8192];
+        private readonly byte[] _lzwBlock = new byte[255];
         private bool _headerWritten = false;
         private bool _disposed = false;
+
+        // 延迟帧状态：用于合并完全静止的连续帧，零多余像素、零闪色、大幅减小体积
+        private bool _hasPendingFrame = false;
+        private int _pendingLx, _pendingLy, _pendingFw, _pendingFh;
+        private int _pendingDelayCs;
+        private bool _pendingHasLocal;
+        private byte[] _pendingLocalPal;
+        private byte[] _pendingPixels;
+
+        // 15-bit 直方图工作缓冲（复用，避免频繁分配大数组）
+        private readonly int[] _histCount = new int[32768];
+        private readonly long[] _histR = new long[32768];
+        private readonly long[] _histG = new long[32768];
+        private readonly long[] _histB = new long[32768];
+        private readonly int[] _bins = new int[32768];
+        private readonly int[] _sortKeys = new int[32768];
+
+        private struct ColorBox
+        {
+            public int Start;
+            public int End; // exclusive
+            public int MinR, MaxR, MinG, MaxG, MinB, MaxB;
+            public int Count;
+            public int WeightedSpan;
+        }
 
         public AnimatedGifEncoder(string outputPath, int width, int height)
         {
             _width = Math.Max(1, width);
             _height = Math.Max(1, height);
             _out = new BufferedStream(new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None), 65536);
-
-            // 高质量 256 色均衡全局调色板：216 色 Web 安全立方体 (6x6x6) + 40 阶平滑灰度
-            _palette = new byte[256 * 3];
-            int idx = 0;
-            int[] levels = new int[] { 0, 51, 102, 153, 204, 255 };
-            for (int r = 0; r < 6; r++)
-                for (int g = 0; g < 6; g++)
-                    for (int b = 0; b < 6; b++)
-                    {
-                        _palette[idx++] = (byte)levels[r];
-                        _palette[idx++] = (byte)levels[g];
-                        _palette[idx++] = (byte)levels[b];
-                    }
-            for (int i = 0; i < 40; i++)
-            {
-                byte gray = (byte)(i * 255 / 39);
-                _palette[idx++] = gray;
-                _palette[idx++] = gray;
-                _palette[idx++] = gray;
-            }
-
-            // 预计算 15-bit RGB (32x32x32) -> 调色板索引映射表（O(1) 极速量化，零浮点运算！）
-            _lookup = new byte[32768];
-            for (int r5 = 0; r5 < 32; r5++)
-            {
-                int r = (r5 << 3) | (r5 >> 2);
-                for (int g5 = 0; g5 < 32; g5++)
-                {
-                    int g = (g5 << 3) | (g5 >> 2);
-                    for (int b5 = 0; b5 < 32; b5++)
-                    {
-                        int b = (b5 << 3) | (b5 >> 2);
-                        int best = 0;
-                        int bestDist = int.MaxValue;
-                        for (int p = 0; p < 256; p++)
-                        {
-                            int dr = r - _palette[p * 3];
-                            int dg = g - _palette[p * 3 + 1];
-                            int db = b - _palette[p * 3 + 2];
-                            int dist = dr * dr * 30 + dg * dg * 59 + db * db * 11;
-                            if (dist < bestDist)
-                            {
-                                bestDist = dist;
-                                best = p;
-                                if (dist == 0) break;
-                            }
-                        }
-                        _lookup[(r5 << 10) | (g5 << 5) | b5] = (byte)best;
-                    }
-                }
-            }
+            int px = _width * _height;
+            _curRgb = new byte[px * 3];
+            _prevRgb = new byte[px * 3];
+            _globalPalette = new byte[256 * 3];
+            _globalLookup = new short[32768];
+            _localPalette = new byte[256 * 3];
+            _localLookup = new short[32768];
+            _errCurR = new int[_width + 2];
+            _errCurG = new int[_width + 2];
+            _errCurB = new int[_width + 2];
+            _errNxtR = new int[_width + 2];
+            _errNxtG = new int[_width + 2];
+            _errNxtB = new int[_width + 2];
         }
 
-        private void WriteHeader()
+        private void WriteHeaderWithPalette(byte[] palette)
         {
             if (_headerWritten) return;
             _headerWritten = true;
@@ -482,7 +557,7 @@ namespace SnapShot
             _out.WriteByte(0xF7);
             _out.WriteByte(0x00); // background color index
             _out.WriteByte(0x00); // pixel aspect ratio
-            _out.Write(_palette, 0, _palette.Length);
+            _out.Write(palette, 0, 768);
 
             // NETSCAPE2.0 无限循环扩展块
             byte[] netscape = new byte[]
@@ -494,58 +569,516 @@ namespace SnapShot
             _out.Write(netscape, 0, netscape.Length);
         }
 
-        public void AddFrame(byte[] bgrx, int srcW, int srcH, int srcStride, int delayCs)
+        /// <summary>
+        /// 将源 BGRX 帧高质量缩放到目标 24bpp RGB：
+        /// 同尺寸直拷；缩小倍率 &gt; 1.5× 使用盒式区域平均降采样（保文字清晰度/防闪烁）；否则使用双线性滤波。
+        /// </summary>
+        private void ResampleToRgb(byte[] bgrx, int srcW, int srcH, int srcStride)
         {
-            if (_disposed) return;
-            WriteHeader();
-
-            byte[] indices = new byte[_width * _height];
             if (srcW == _width && srcH == _height)
             {
                 for (int y = 0; y < _height; y++)
                 {
-                    int rowSrc = y * srcStride;
-                    int rowDst = y * _width;
+                    int si = y * srcStride;
+                    int di = y * _width * 3;
                     for (int x = 0; x < _width; x++)
                     {
-                        int si = rowSrc + x * 4;
-                        int key = ((bgrx[si + 2] >> 3) << 10) | ((bgrx[si + 1] >> 3) << 5) | (bgrx[si] >> 3);
-                        indices[rowDst + x] = _lookup[key];
+                        _curRgb[di] = bgrx[si + 2];     // R
+                        _curRgb[di + 1] = bgrx[si + 1]; // G
+                        _curRgb[di + 2] = bgrx[si];     // B
+                        si += 4;
+                        di += 3;
                     }
                 }
+                return;
             }
-            else
+
+            double scaleX = srcW / (double)_width;
+            double scaleY = srcH / (double)_height;
+
+            // 大幅缩小（如 2560x1600 -> 640/960）使用真·盒式区域平均滤波，彻底消除文字发虚、细线断续与图标锯齿
+            if (scaleX > 1.5 || scaleY > 1.5)
             {
-                // 极速最近邻缩放
                 for (int y = 0; y < _height; y++)
                 {
-                    int sy = (int)((long)y * srcH / _height);
-                    if (sy >= srcH) sy = srcH - 1;
-                    int rowSrc = sy * srcStride;
-                    int rowDst = y * _width;
+                    int y0 = (int)(y * scaleY);
+                    int y1 = (int)Math.Ceiling((y + 1) * scaleY);
+                    if (y0 >= srcH) y0 = srcH - 1;
+                    if (y1 <= y0) y1 = y0 + 1;
+                    if (y1 > srcH) y1 = srcH;
+                    int di = y * _width * 3;
+
                     for (int x = 0; x < _width; x++)
                     {
-                        int sx = (int)((long)x * srcW / _width);
-                        if (sx >= srcW) sx = srcW - 1;
-                        int si = rowSrc + sx * 4;
-                        int key = ((bgrx[si + 2] >> 3) << 10) | ((bgrx[si + 1] >> 3) << 5) | (bgrx[si] >> 3);
-                        indices[rowDst + x] = _lookup[key];
+                        int x0 = (int)(x * scaleX);
+                        int x1 = (int)Math.Ceiling((x + 1) * scaleX);
+                        if (x0 >= srcW) x0 = srcW - 1;
+                        if (x1 <= x0) x1 = x0 + 1;
+                        if (x1 > srcW) x1 = srcW;
+
+                        int sr = 0, sg = 0, sb = 0, cnt = 0;
+                        for (int sy = y0; sy < y1; sy++)
+                        {
+                            int si = sy * srcStride + x0 * 4;
+                            for (int sx = x0; sx < x1; sx++)
+                            {
+                                sr += bgrx[si + 2];
+                                sg += bgrx[si + 1];
+                                sb += bgrx[si];
+                                si += 4;
+                                cnt++;
+                            }
+                        }
+                        int half = cnt >> 1;
+                        _curRgb[di]     = (byte)((sr + half) / cnt);
+                        _curRgb[di + 1] = (byte)((sg + half) / cnt);
+                        _curRgb[di + 2] = (byte)((sb + half) / cnt);
+                        di += 3;
                     }
+                }
+                return;
+            }
+
+            // 轻度缩放使用双线性滤波（16.16 定点小数）
+            for (int y = 0; y < _height; y++)
+            {
+                double fy = (y + 0.5) * scaleY - 0.5;
+                if (fy < 0) fy = 0;
+                int y0 = (int)fy;
+                if (y0 >= srcH) y0 = srcH - 1;
+                int y1 = (y0 + 1 < srcH) ? y0 + 1 : y0;
+                int wy = (int)Math.Round((fy - y0) * 256.0);
+                int iwy = 256 - wy;
+                int row0 = y0 * srcStride;
+                int row1 = y1 * srcStride;
+                int di = y * _width * 3;
+
+                for (int x = 0; x < _width; x++)
+                {
+                    double fx = (x + 0.5) * scaleX - 0.5;
+                    if (fx < 0) fx = 0;
+                    int x0 = (int)fx;
+                    if (x0 >= srcW) x0 = srcW - 1;
+                    int x1 = (x0 + 1 < srcW) ? x0 + 1 : x0;
+                    int wx = (int)Math.Round((fx - x0) * 256.0);
+                    int iwx = 256 - wx;
+
+                    int p00 = row0 + x0 * 4;
+                    int p10 = row0 + x1 * 4;
+                    int p01 = row1 + x0 * 4;
+                    int p11 = row1 + x1 * 4;
+
+                    int w00 = iwx * iwy;
+                    int w10 = wx * iwy;
+                    int w01 = iwx * wy;
+                    int w11 = wx * wy;
+
+                    _curRgb[di]     = (byte)((bgrx[p00 + 2] * w00 + bgrx[p10 + 2] * w10 + bgrx[p01 + 2] * w01 + bgrx[p11 + 2] * w11 + 32768) >> 16);
+                    _curRgb[di + 1] = (byte)((bgrx[p00 + 1] * w00 + bgrx[p10 + 1] * w10 + bgrx[p01 + 1] * w01 + bgrx[p11 + 1] * w11 + 32768) >> 16);
+                    _curRgb[di + 2] = (byte)((bgrx[p00]     * w00 + bgrx[p10]     * w10 + bgrx[p01]     * w01 + bgrx[p11]     * w11 + 32768) >> 16);
+                    di += 3;
+                }
+            }
+        }
+
+        private static int RedmeanDist(int r, int g, int b, int pr, int pg, int pb)
+        {
+            int rMean = (r + pr) >> 1;
+            int dr = r - pr;
+            int dg = g - pg;
+            int db = b - pb;
+            return (((512 + rMean) * dr * dr) >> 8) + 4 * dg * dg + (((767 - rMean) * db * db) >> 8);
+        }
+
+        private static int FindNearestColor(int r, int g, int b, byte[] palette, short[] lookup, int palCount)
+        {
+            if (r < 0) r = 0; else if (r > 255) r = 255;
+            if (g < 0) g = 0; else if (g > 255) g = 255;
+            if (b < 0) b = 0; else if (b > 255) b = 255;
+
+            int key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+            int cached = lookup[key];
+            if (cached >= 0) return cached;
+
+            int best = 0;
+            int bestDist = int.MaxValue;
+            for (int p = 0; p < palCount; p++)
+            {
+                int pi = p * 3;
+                int d = RedmeanDist(r, g, b, palette[pi], palette[pi + 1], palette[pi + 2]);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = p;
+                    if (d == 0) break;
+                }
+            }
+            lookup[key] = (short)best;
+            return best;
+        }
+
+        private static int FindNearestExact(int r, int g, int b, byte[] palette, short[] lookup, int palCount)
+        {
+            if (r < 0) r = 0; else if (r > 255) r = 255;
+            if (g < 0) g = 0; else if (g > 255) g = 255;
+            if (b < 0) b = 0; else if (b > 255) b = 255;
+
+            // 先检查懒缓存的近似色；仅当误差较大时再全量精准比对，兼顾速度与肤色渐变精度
+            int key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+            int cached = lookup[key];
+            if (cached >= 0)
+            {
+                int ci = cached * 3;
+                if (RedmeanDist(r, g, b, palette[ci], palette[ci + 1], palette[ci + 2]) <= 48)
+                    return cached;
+            }
+
+            int best = 0;
+            int bestDist = int.MaxValue;
+            for (int p = 0; p < palCount; p++)
+            {
+                int pi = p * 3;
+                int d = RedmeanDist(r, g, b, palette[pi], palette[pi + 1], palette[pi + 2]);
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    best = p;
+                    if (d == 0) break;
+                }
+            }
+            if (cached < 0) lookup[key] = (short)best;
+            return best;
+        }
+
+        private ColorBox BuildBox(int[] bins, int start, int end)
+        {
+            ColorBox box = new ColorBox();
+            box.Start = start;
+            box.End = end;
+            int minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+            int total = 0;
+            for (int i = start; i < end; i++)
+            {
+                int k = bins[i];
+                int c = _histCount[k];
+                total += c;
+                int r = (int)((_histR[k] + (c >> 1)) / c);
+                int g = (int)((_histG[k] + (c >> 1)) / c);
+                int b = (int)((_histB[k] + (c >> 1)) / c);
+                if (r < minR) minR = r;
+                if (r > maxR) maxR = r;
+                if (g < minG) minG = g;
+                if (g > maxG) maxG = g;
+                if (b < minB) minB = b;
+                if (b > maxB) maxB = b;
+            }
+            box.MinR = minR; box.MaxR = maxR;
+            box.MinG = minG; box.MaxG = maxG;
+            box.MinB = minB; box.MaxB = maxB;
+            box.Count = total;
+            int sr = (maxR - minR) * 3;
+            int sg = (maxG - minG) * 4;
+            int sb = (maxB - minB) * 2;
+            box.WeightedSpan = Math.Max(sr, Math.Max(sg, sb));
+            return box;
+        }
+
+        /// <summary>
+        /// 基于指定矩形区域的真实 RGB 像素构建高质量 256 色自适应调色板（改良加权 Median Cut）。
+        /// </summary>
+        private int BuildAdaptivePalette(int lx, int ly, int fw, int fh, byte[] outPalette)
+        {
+            Array.Clear(_histCount, 0, 32768);
+            Array.Clear(_histR, 0, 32768);
+            Array.Clear(_histG, 0, 32768);
+            Array.Clear(_histB, 0, 32768);
+
+            int area = fw * fh;
+            int step = (area > 1200000) ? 2 : 1;
+
+            for (int y = ly; y < ly + fh; y += step)
+            {
+                int row = (y * _width + lx) * 3;
+                for (int x = 0; x < fw; x += step)
+                {
+                    int si = row + x * 3;
+                    int r = _curRgb[si];
+                    int g = _curRgb[si + 1];
+                    int b = _curRgb[si + 2];
+                    int k = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+                    _histCount[k]++;
+                    _histR[k] += r;
+                    _histG[k] += g;
+                    _histB[k] += b;
                 }
             }
 
-            // 计算帧间差异边界盒，大幅减小桌面 UI 录屏 GIF 体积
-            int lx = 0, ly = 0, fw = _width, fh = _height;
-            if (_prevIndices != null)
+            // 收集所有非空颜色桶
+            int unique = 0;
+            for (int k = 0; k < 32768; k++)
             {
+                if (_histCount[k] > 0) unique++;
+            }
+            if (unique == 0)
+            {
+                Array.Clear(outPalette, 0, 768);
+                return 1;
+            }
+
+            int bi = 0;
+            for (int k = 0; k < 32768; k++)
+            {
+                if (_histCount[k] > 0) _bins[bi++] = k;
+            }
+            int[] bins = _bins;
+
+            // 颜色种类 <= 256 时直接无损写入真实均值调色板！
+            if (unique <= 256)
+            {
+                for (int i = 0; i < unique; i++)
+                {
+                    int k = bins[i];
+                    int c = _histCount[k];
+                    outPalette[i * 3]     = (byte)((_histR[k] + (c >> 1)) / c);
+                    outPalette[i * 3 + 1] = (byte)((_histG[k] + (c >> 1)) / c);
+                    outPalette[i * 3 + 2] = (byte)((_histB[k] + (c >> 1)) / c);
+                }
+                for (int i = unique; i < 256; i++)
+                {
+                    outPalette[i * 3] = 0;
+                    outPalette[i * 3 + 1] = 0;
+                    outPalette[i * 3 + 2] = 0;
+                }
+                return unique;
+            }
+
+            // 混合加权 Median Cut：前 192 色偏重占比×跨度（保大面积渐变和肤色平滑），
+            // 后 64 色偏重跨度（保面积很小但鲜艳的红点/图标/文字高光）
+            ColorBox[] boxes = new ColorBox[256];
+            int boxCount = 1;
+            boxes[0] = BuildBox(bins, 0, unique);
+
+            while (boxCount < 256)
+            {
+                int bestIdx = -1;
+                double bestScore = -1.0;
+                bool favorSpan = (boxCount >= 192);
+
+                for (int i = 0; i < boxCount; i++)
+                {
+                    if (boxes[i].End - boxes[i].Start <= 1 || boxes[i].WeightedSpan <= 0) continue;
+                    double score = favorSpan
+                        ? boxes[i].WeightedSpan * Math.Sqrt(Math.Sqrt(boxes[i].Count))
+                        : boxes[i].WeightedSpan * Math.Sqrt(boxes[i].Count);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestIdx = i;
+                    }
+                }
+                if (bestIdx < 0) break;
+
+                ColorBox box = boxes[bestIdx];
+                int sr = (box.MaxR - box.MinR) * 3;
+                int sg = (box.MaxG - box.MinG) * 4;
+                int sb = (box.MaxB - box.MinB) * 2;
+
+                int channel = (sg >= sr && sg >= sb) ? 1 : (sr >= sb ? 0 : 2);
+                int len = box.End - box.Start;
+                for (int i = box.Start; i < box.End; i++)
+                {
+                    int k = bins[i];
+                    int c = _histCount[k];
+                    long sum = (channel == 0) ? _histR[k] : (channel == 1 ? _histG[k] : _histB[k]);
+                    _sortKeys[i] = (int)((sum + (c >> 1)) / c);
+                }
+                Array.Sort(_sortKeys, bins, box.Start, len);
+
+                // 按累积像素数量的中位点切分
+                int half = box.Count >> 1;
+                int acc = 0;
+                int split = box.Start + 1;
+                for (int i = box.Start; i < box.End - 1; i++)
+                {
+                    acc += _histCount[bins[i]];
+                    split = i + 1;
+                    if (acc >= half) break;
+                }
+                if (split <= box.Start) split = box.Start + 1;
+                if (split >= box.End) split = box.End - 1;
+
+                boxes[bestIdx] = BuildBox(bins, box.Start, split);
+                boxes[boxCount] = BuildBox(bins, split, box.End);
+                boxCount++;
+            }
+
+            for (int i = 0; i < boxCount; i++)
+            {
+                long sr = 0, sg = 0, sb = 0, sc = 0;
+                for (int j = boxes[i].Start; j < boxes[i].End; j++)
+                {
+                    int k = bins[j];
+                    sr += _histR[k];
+                    sg += _histG[k];
+                    sb += _histB[k];
+                    sc += _histCount[k];
+                }
+                if (sc > 0)
+                {
+                    outPalette[i * 3]     = (byte)((sr + (sc >> 1)) / sc);
+                    outPalette[i * 3 + 1] = (byte)((sg + (sc >> 1)) / sc);
+                    outPalette[i * 3 + 2] = (byte)((sb + (sc >> 1)) / sc);
+                }
+            }
+            for (int i = boxCount; i < 256; i++)
+            {
+                outPalette[i * 3] = 0;
+                outPalette[i * 3 + 1] = 0;
+                outPalette[i * 3 + 2] = 0;
+            }
+            return boxCount;
+        }
+
+        private bool NeedsLocalPalette(int lx, int ly, int fw, int fh)
+        {
+            int strideY = Math.Max(1, fh / 36);
+            int strideX = Math.Max(1, fw / 42);
+            long totalErr = 0;
+            int samples = 0;
+            int badSamples = 0;
+            for (int y = ly; y < ly + fh; y += strideY)
+            {
+                int row = (y * _width + lx) * 3;
+                for (int x = 0; x < fw; x += strideX)
+                {
+                    int si = row + x * 3;
+                    int r = _curRgb[si];
+                    int g = _curRgb[si + 1];
+                    int b = _curRgb[si + 2];
+                    int p = FindNearestColor(r, g, b, _globalPalette, _globalLookup, _globalPaletteSize);
+                    int pi = p * 3;
+                    int d = RedmeanDist(r, g, b, _globalPalette[pi], _globalPalette[pi + 1], _globalPalette[pi + 2]);
+                    totalErr += d;
+                    if (d > 650) badSamples++;
+                    samples++;
+                }
+            }
+            if (samples == 0) return false;
+            double avgErr = totalErr / (double)samples;
+            double badRatio = badSamples / (double)samples;
+            return avgErr > 160.0 || badRatio > 0.03;
+        }
+
+        /// <summary>
+        /// 将指定矩形区域映射为调色板索引（采用温和 62.5% Floyd-Steinberg 误差扩散，消除渐变色阶且保持文字纯净无噪点）。
+        /// </summary>
+        private byte[] QuantizeRectWithDither(int lx, int ly, int fw, int fh, byte[] palette, short[] lookup, int palCount)
+        {
+            byte[] sub = new byte[fw * fh];
+            Array.Clear(_errCurR, 0, fw + 2);
+            Array.Clear(_errCurG, 0, fw + 2);
+            Array.Clear(_errCurB, 0, fw + 2);
+
+            for (int y = 0; y < fh; y++)
+            {
+                Array.Clear(_errNxtR, 0, fw + 2);
+                Array.Clear(_errNxtG, 0, fw + 2);
+                Array.Clear(_errNxtB, 0, fw + 2);
+
+                int rowSrc = ((ly + y) * _width + lx) * 3;
+                int rowDst = y * fw;
+
+                // 蛇形扫描（偶数行左→右，奇数行右→左），显著减少斜向蠕虫纹
+                bool rtl = ((y & 1) == 1);
+                int xStart = rtl ? (fw - 1) : 0;
+                int xEnd = rtl ? -1 : fw;
+                int xStep = rtl ? -1 : 1;
+
+                for (int x = xStart; x != xEnd; x += xStep)
+                {
+                    int si = rowSrc + x * 3;
+                    int origR = _curRgb[si];
+                    int origG = _curRgb[si + 1];
+                    int origB = _curRgb[si + 2];
+
+                    int ex = x + 1;
+                    int r = origR + (_errCurR[ex] >> 4);
+                    int g = origG + (_errCurG[ex] >> 4);
+                    int b = origB + (_errCurB[ex] >> 4);
+
+                    int idx = FindNearestExact(r, g, b, palette, lookup, palCount);
+                    sub[rowDst + x] = (byte)idx;
+
+                    int pi = idx * 3;
+                    int pr = palette[pi];
+                    int pg = palette[pi + 1];
+                    int pb = palette[pi + 2];
+
+                    // 只有存在真实可见色差时才施加温和扩散（约 75%），平滑渐变无色带且纯色背景/文字边缘保持干净锐利！
+                    int er = origR - pr;
+                    int eg = origG - pg;
+                    int eb = origB - pb;
+                    int rawDist = er * er + eg * eg + eb * eb;
+                    if (rawDist > 12 && rawDist < 4800)
+                    {
+                        er = (er * 12) >> 4;
+                        eg = (eg * 12) >> 4;
+                        eb = (eb * 12) >> 4;
+                        if (er > 40) er = 40; else if (er < -40) er = -40;
+                        if (eg > 40) eg = 40; else if (eg < -40) eg = -40;
+                        if (eb > 40) eb = 40; else if (eb < -40) eb = -40;
+
+                        int nx = ex + xStep;
+                        int px = ex - xStep;
+                        _errCurR[nx] += er * 7; _errCurG[nx] += eg * 7; _errCurB[nx] += eb * 7;
+                        _errNxtR[px] += er * 3; _errNxtG[px] += eg * 3; _errNxtB[px] += eb * 3;
+                        _errNxtR[ex] += er * 5; _errNxtG[ex] += eg * 5; _errNxtB[ex] += eb * 5;
+                        _errNxtR[nx] += er;     _errNxtG[nx] += eg;     _errNxtB[nx] += eb;
+                    }
+                }
+
+                // 交换行误差缓冲
+                int[] tr = _errCurR; _errCurR = _errNxtR; _errNxtR = tr;
+                int[] tg = _errCurG; _errCurG = _errNxtG; _errNxtG = tg;
+                int[] tb = _errCurB; _errCurB = _errNxtB; _errNxtB = tb;
+            }
+            return sub;
+        }
+
+        private void FlushPendingFrame()
+        {
+            if (!_hasPendingFrame) return;
+            _hasPendingFrame = false;
+            WriteFrameBlock(_pendingLx, _pendingLy, _pendingFw, _pendingFh,
+                _pendingDelayCs, _pendingHasLocal, _pendingLocalPal, _pendingPixels);
+            _pendingLocalPal = null;
+            _pendingPixels = null;
+        }
+
+        public void AddFrame(byte[] bgrx, int srcW, int srcH, int srcStride, int delayCs)
+        {
+            if (_disposed) return;
+
+            ResampleToRgb(bgrx, srcW, srcH, srcStride);
+            int clampedDelay = Math.Max(2, delayCs);
+
+            bool isFirstFrame = !_headerWritten;
+            int lx = 0, ly = 0, fw = _width, fh = _height;
+            bool useLocalPalette = false;
+
+            if (!isFirstFrame)
+            {
+                // 按真实 RGB 像素计算帧间差异边界盒（过滤 ±1 轻微噪点）
                 int minX = _width, minY = _height, maxX = -1, maxY = -1;
                 for (int y = 0; y < _height; y++)
                 {
-                    int ro = y * _width;
+                    int row = y * _width * 3;
                     for (int x = 0; x < _width; x++)
                     {
-                        int i = ro + x;
-                        if (indices[i] != _prevIndices[i])
+                        int i = row + x * 3;
+                        if (Math.Abs(_curRgb[i] - _prevRgb[i]) > 1 ||
+                            Math.Abs(_curRgb[i + 1] - _prevRgb[i + 1]) > 1 ||
+                            Math.Abs(_curRgb[i + 2] - _prevRgb[i + 2]) > 1)
                         {
                             if (x < minX) minX = x;
                             if (x > maxX) maxX = x;
@@ -556,18 +1089,65 @@ namespace SnapShot
                 }
                 if (maxX < minX)
                 {
-                    // 完全静止帧：输出 1x1 占位复用上一帧
-                    lx = 0; ly = 0; fw = 1; fh = 1;
+                    // 完全静止帧：直接把时长累加到上一帧，零多余像素、零闪色、更小体积！
+                    if (_hasPendingFrame)
+                    {
+                        _pendingDelayCs += clampedDelay;
+                    }
+                    return;
                 }
-                else
-                {
-                    lx = minX; ly = minY;
-                    fw = maxX - minX + 1;
-                    fh = maxY - minY + 1;
-                }
-            }
-            _prevIndices = indices;
+                lx = minX; ly = minY;
+                fw = maxX - minX + 1;
+                fh = maxY - minY + 1;
 
+                // 严格基于只读 _globalPalette 评估误差；偏色明显时为该差异区域生成独立 Local Color Table
+                useLocalPalette = NeedsLocalPalette(lx, ly, fw, fh);
+            }
+
+            // 先冲刷上一帧
+            FlushPendingFrame();
+
+            byte[] subPixels;
+            byte[] localPalCopy = null;
+            if (isFirstFrame)
+            {
+                _globalPaletteSize = BuildAdaptivePalette(0, 0, _width, _height, _globalPalette);
+                for (int i = 0; i < 32768; i++) _globalLookup[i] = -1;
+                WriteHeaderWithPalette(_globalPalette);
+                subPixels = QuantizeRectWithDither(0, 0, _width, _height, _globalPalette, _globalLookup, _globalPaletteSize);
+            }
+            else if (useLocalPalette)
+            {
+                int localCount = BuildAdaptivePalette(lx, ly, fw, fh, _localPalette);
+                for (int i = 0; i < 32768; i++) _localLookup[i] = -1;
+                subPixels = QuantizeRectWithDither(lx, ly, fw, fh, _localPalette, _localLookup, localCount);
+                localPalCopy = new byte[768];
+                Buffer.BlockCopy(_localPalette, 0, localPalCopy, 0, 768);
+            }
+            else
+            {
+                // 严格查只读 _globalPalette + _globalLookup（与 packed=0x00 永远 100% 匹配！）
+                subPixels = QuantizeRectWithDither(lx, ly, fw, fh, _globalPalette, _globalLookup, _globalPaletteSize);
+            }
+
+            _hasPendingFrame = true;
+            _pendingLx = lx;
+            _pendingLy = ly;
+            _pendingFw = fw;
+            _pendingFh = fh;
+            _pendingDelayCs = clampedDelay;
+            _pendingHasLocal = useLocalPalette;
+            _pendingLocalPal = localPalCopy;
+            _pendingPixels = subPixels;
+
+            // 交换前后帧缓冲，零内存分配
+            byte[] tmp = _prevRgb;
+            _prevRgb = _curRgb;
+            _curRgb = tmp;
+        }
+
+        private void WriteFrameBlock(int lx, int ly, int fw, int fh, int delayCs, bool hasLocalTable, byte[] localPalette, byte[] subPixels)
+        {
             // Graphic Control Extension
             _out.WriteByte(0x21);
             _out.WriteByte(0xF9);
@@ -583,22 +1163,16 @@ namespace SnapShot
             WriteUInt16(ly);
             WriteUInt16(fw);
             WriteUInt16(fh);
-            _out.WriteByte(0x00); // use global color table
-
-            // LZW Data (8-bit min code size)
-            byte[] subPixels;
-            if (lx == 0 && ly == 0 && fw == _width && fh == _height)
+            if (hasLocalTable && localPalette != null)
             {
-                subPixels = indices;
+                _out.WriteByte(0x87); // Local Color Table Flag=1, Size=7 (256 colors)
+                _out.Write(localPalette, 0, 768);
             }
             else
             {
-                subPixels = new byte[fw * fh];
-                for (int y = 0; y < fh; y++)
-                {
-                    Buffer.BlockCopy(indices, (ly + y) * _width + lx, subPixels, y * fw, fw);
-                }
+                _out.WriteByte(0x00); // use global color table
             }
+
             WriteLzwData(subPixels, 8);
         }
 
@@ -611,16 +1185,13 @@ namespace SnapShot
             int nextCode = eofCode + 1;
             int maxCode = (1 << codeSize);
 
-            // 开放寻址哈希表 (8192)，远快于 Dictionary，零装箱零 GC！
+            // 复用开放寻址哈希表 (8192)，远快于 Dictionary，零装箱零 GC！
             const int hashSize = 8192;
             const int hashMask = hashSize - 1;
-            int[] htKey = new int[hashSize];
-            int[] htVal = new int[hashSize];
-            for (int i = 0; i < hashSize; i++) htKey[i] = -1;
+            for (int i = 0; i < hashSize; i++) _htKey[i] = -1;
 
             int bitBuf = 0;
             int bitCnt = 0;
-            byte[] block = new byte[255];
             int blockLen = 0;
 
             Action<int> emit = delegate(int code)
@@ -629,13 +1200,13 @@ namespace SnapShot
                 bitCnt += codeSize;
                 while (bitCnt >= 8)
                 {
-                    block[blockLen++] = (byte)(bitBuf & 0xFF);
+                    _lzwBlock[blockLen++] = (byte)(bitBuf & 0xFF);
                     bitBuf >>= 8;
                     bitCnt -= 8;
                     if (blockLen == 255)
                     {
                         _out.WriteByte(255);
-                        _out.Write(block, 0, 255);
+                        _out.Write(_lzwBlock, 0, 255);
                         blockLen = 0;
                     }
                 }
@@ -651,11 +1222,11 @@ namespace SnapShot
                     int key = (prefix << 8) | k;
                     int slot = ((prefix << 5) ^ (k << 2) ^ key) & hashMask;
                     bool found = false;
-                    while (htKey[slot] != -1)
+                    while (_htKey[slot] != -1)
                     {
-                        if (htKey[slot] == key)
+                        if (_htKey[slot] == key)
                         {
-                            prefix = htVal[slot];
+                            prefix = _htVal[slot];
                             found = true;
                             break;
                         }
@@ -666,8 +1237,8 @@ namespace SnapShot
                         emit(prefix);
                         if (nextCode < 4096)
                         {
-                            htKey[slot] = key;
-                            htVal[slot] = nextCode++;
+                            _htKey[slot] = key;
+                            _htVal[slot] = nextCode++;
                             if (nextCode > maxCode && codeSize < 12)
                             {
                                 codeSize++;
@@ -677,7 +1248,7 @@ namespace SnapShot
                         else
                         {
                             emit(clearCode);
-                            for (int h = 0; h < hashSize; h++) htKey[h] = -1;
+                            for (int h = 0; h < hashSize; h++) _htKey[h] = -1;
                             codeSize = minCodeSize + 1;
                             nextCode = eofCode + 1;
                             maxCode = 1 << codeSize;
@@ -691,12 +1262,12 @@ namespace SnapShot
 
             if (bitCnt > 0)
             {
-                block[blockLen++] = (byte)(bitBuf & 0xFF);
+                _lzwBlock[blockLen++] = (byte)(bitBuf & 0xFF);
             }
             if (blockLen > 0)
             {
                 _out.WriteByte((byte)blockLen);
-                _out.Write(block, 0, blockLen);
+                _out.Write(_lzwBlock, 0, blockLen);
             }
             _out.WriteByte(0x00); // block terminator
         }
@@ -710,7 +1281,8 @@ namespace SnapShot
         public void FinalizeFile()
         {
             if (_disposed) return;
-            if (!_headerWritten) WriteHeader();
+            FlushPendingFrame();
+            if (!_headerWritten) WriteHeaderWithPalette(_globalPalette);
             _out.WriteByte(0x3B); // GIF trailer
             _out.Flush();
         }
@@ -721,6 +1293,7 @@ namespace SnapShot
             _disposed = true;
             try
             {
+                FlushPendingFrame();
                 if (_headerWritten)
                 {
                     _out.WriteByte(0x3B);
@@ -1032,6 +1605,174 @@ namespace SnapShot
             }
         }
 
+        /// <summary>
+        /// 1:1 复刻 QQ 极简半透明纯黑正圆倒计时（WS_EX_LAYERED + UpdateLayeredWindow 逐像素真透明，零毛边）。
+        /// 实测 QQ 基准参数：直径 120dp（150% DPI 下 180px），纯黑半透明遮罩 ~61% 不透明度，居中常规体纯白数字 3→2→1。
+        /// </summary>
+        private class CountdownForm : Form
+        {
+            private const byte AC_SRC_OVER = 0x00;
+            private const byte AC_SRC_ALPHA = 0x01;
+            private const int ULW_ALPHA = 0x00000002;
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct LPOINT { public int x; public int y; }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct LSIZE { public int cx; public int cy; }
+
+            [StructLayout(LayoutKind.Sequential, Pack = 1)]
+            private struct BLENDFUNCTION
+            {
+                public byte BlendOp;
+                public byte BlendFlags;
+                public byte SourceConstantAlpha;
+                public byte AlphaFormat;
+            }
+
+            [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+            private static extern bool UpdateLayeredWindow(
+                IntPtr hwnd, IntPtr hdcDst, ref LPOINT pptDst, ref LSIZE psize,
+                IntPtr hdcSrc, ref LPOINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+            private readonly float _s;
+            private readonly int _winSize;
+            private readonly float _circleDiameter;
+            private readonly float _fontSize;
+            private int _number = 3;
+            private int _renderedNumber = -1;
+
+            public CountdownForm(Rectangle captureRect, float s)
+            {
+                _s = s;
+                _circleDiameter = 120f * _s;
+                _winSize = (int)Math.Ceiling(_circleDiameter) + 4;
+                // 实测 QQ 150% DPI 下圆直径 180px，数字 '3' 墨迹高度 70px（约占直径 39%）
+                _fontSize = 64.5f * _s;
+
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = new Rectangle(captureRect.Left + (captureRect.Width - _winSize) / 2,
+                                       captureRect.Top + (captureRect.Height - _winSize) / 2,
+                                       _winSize, _winSize);
+                TopMost = true;
+                ShowInTaskbar = false;
+            }
+
+            public void UpdateCountdown(int num, float progress)
+            {
+                _number = num;
+                if (IsHandleCreated && _number != _renderedNumber)
+                {
+                    RenderLayered();
+                }
+            }
+
+            protected override bool ShowWithoutActivation { get { return true; } }
+
+            protected override void OnShown(EventArgs e)
+            {
+                base.OnShown(e);
+                try { NativeMethods.SetWindowDisplayAffinity(Handle, NativeMethods.WDA_EXCLUDEFROMCAPTURE); }
+                catch { }
+                RenderLayered();
+            }
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    CreateParams cp = base.CreateParams;
+                    cp.ExStyle |= NativeMethods.WS_EX_LAYERED
+                                | NativeMethods.WS_EX_TOOLWINDOW
+                                | NativeMethods.WS_EX_NOACTIVATE
+                                | NativeMethods.WS_EX_TRANSPARENT;
+                    return cp;
+                }
+            }
+
+            private void RenderLayered()
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                _renderedNumber = _number;
+
+                using (Bitmap bmp = new Bitmap(_winSize, _winSize, PixelFormat.Format32bppPArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.Transparent);
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+
+                        float offset = (_winSize - _circleDiameter) / 2f;
+                        RectangleF circle = new RectangleF(offset, offset, _circleDiameter, _circleDiameter);
+
+                        // 纯黑半透明正圆（alpha ≈ 178/255 ≈ 70%，贴合 QQ 实测透光率）
+                        using (SolidBrush bg = new SolidBrush(Color.FromArgb(178, 0, 0, 0)))
+                        {
+                            g.FillEllipse(bg, circle);
+                        }
+
+                        // 使用 GraphicsPath 精确计算数字真实墨迹边界，完美几何居中（消除字体上下行高偏移）
+                        using (FontFamily ff = new FontFamily("Segoe UI"))
+                        using (StringFormat sf = StringFormat.GenericTypographic)
+                        using (GraphicsPath gp = new GraphicsPath())
+                        {
+                            string txt = _number.ToString();
+                            gp.AddString(txt, ff, (int)FontStyle.Regular, _fontSize, PointF.Empty, sf);
+                            RectangleF gb = gp.GetBounds();
+                            if (!gb.IsEmpty)
+                            {
+                                float tx = (_winSize - gb.Width) / 2f - gb.X;
+                                float ty = (_winSize - gb.Height) / 2f - gb.Y;
+                                using (Matrix m = new Matrix())
+                                {
+                                    m.Translate(tx, ty);
+                                    gp.Transform(m);
+                                }
+                                using (SolidBrush fg = new SolidBrush(Color.FromArgb(228, 255, 255, 255)))
+                                {
+                                    g.FillPath(fg, gp);
+                                }
+                            }
+                        }
+                    }
+
+                    IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+                    IntPtr memDc = NativeMethods.CreateCompatibleDC(screenDc);
+                    IntPtr hBitmap = IntPtr.Zero;
+                    IntPtr oldBitmap = IntPtr.Zero;
+                    try
+                    {
+                        hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
+                        oldBitmap = NativeMethods.SelectObject(memDc, hBitmap);
+                        LSIZE size = new LSIZE { cx = _winSize, cy = _winSize };
+                        LPOINT pointSrc = new LPOINT { x = 0, y = 0 };
+                        LPOINT topPos = new LPOINT { x = Left, y = Top };
+                        BLENDFUNCTION blend = new BLENDFUNCTION
+                        {
+                            BlendOp = AC_SRC_OVER,
+                            BlendFlags = 0,
+                            SourceConstantAlpha = 255,
+                            AlphaFormat = AC_SRC_ALPHA
+                        };
+                        UpdateLayeredWindow(Handle, screenDc, ref topPos, ref size, memDc, ref pointSrc, 0, ref blend, ULW_ALPHA);
+                    }
+                    finally
+                    {
+                        if (screenDc != IntPtr.Zero) NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+                        if (hBitmap != IntPtr.Zero)
+                        {
+                            if (oldBitmap != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldBitmap);
+                            NativeMethods.DeleteObject(hBitmap);
+                        }
+                        if (memDc != IntPtr.Zero) NativeMethods.DeleteDC(memDc);
+                    }
+                }
+            }
+        }
+
         private readonly Rectangle _captureRect;
         private readonly RecordFormat _format;
         private readonly RecordQuality _quality;
@@ -1039,7 +1780,12 @@ namespace SnapShot
         private readonly string _tempPath;
         private readonly List<BorderBarForm> _borders = new List<BorderBarForm>();
         private readonly RecordHudForm _hud;
+        private CountdownForm _countdownForm;
+        private System.Windows.Forms.Timer _countdownTimer;
         private readonly System.Windows.Forms.Timer _uiTimer;
+        private bool _inCountdown = true;
+        private readonly Stopwatch _countdownClock = new Stopwatch();
+        private bool _enableCountdown = true;
 
         private Thread _worker;
         private volatile bool _stopRequested = false;
@@ -1053,6 +1799,11 @@ namespace SnapShot
 
         public Action<string, RecordFormat> OnCompleted;
         public Action OnClosed;
+
+        public void SetEnableCountdown(bool enable)
+        {
+            _enableCountdown = enable;
+        }
 
         public ScreenRecordSession(Rectangle screenRect, RecordFormat format, RecordQuality quality)
         {
@@ -1105,6 +1856,71 @@ namespace SnapShot
         {
             for (int i = 0; i < _borders.Count; i++) _borders[i].Show();
             _hud.Show();
+
+            if (!_enableCountdown)
+            {
+                BeginActualRecording();
+                return;
+            }
+
+            _inCountdown = true;
+            _countdownForm = new CountdownForm(_captureRect, _s);
+            _countdownForm.UpdateCountdown(3, 0f);
+            _countdownForm.Show();
+            _countdownClock.Reset();
+            _countdownClock.Start();
+
+            _countdownTimer = new System.Windows.Forms.Timer();
+            _countdownTimer.Interval = 20;
+            _countdownTimer.Tick += delegate
+            {
+                if (_disposed || _cancelRequested || _stopRequested)
+                {
+                    StopCountdownUi();
+                    return;
+                }
+                double elapsedMs = _countdownClock.Elapsed.TotalMilliseconds;
+                if (elapsedMs >= 3000.0)
+                {
+                    StopCountdownUi();
+                    BeginActualRecording();
+                    return;
+                }
+                int secLeft = 3 - (int)(elapsedMs / 1000.0);
+                if (secLeft < 1) secLeft = 1;
+                float prog = (float)((elapsedMs % 1000.0) / 1000.0);
+                if (_countdownForm != null && !_countdownForm.IsDisposed)
+                {
+                    _countdownForm.UpdateCountdown(secLeft, prog);
+                }
+            };
+            _countdownTimer.Start();
+        }
+
+        private void StopCountdownUi()
+        {
+            _inCountdown = false;
+            _countdownClock.Stop();
+            if (_countdownTimer != null)
+            {
+                _countdownTimer.Stop();
+                _countdownTimer.Dispose();
+                _countdownTimer = null;
+            }
+            if (_countdownForm != null)
+            {
+                if (!_countdownForm.IsDisposed) _countdownForm.Close();
+                _countdownForm.Dispose();
+                _countdownForm = null;
+            }
+        }
+
+        private void BeginActualRecording()
+        {
+            if (_disposed || _cancelRequested) return;
+            _elapsedSec = 0;
+            _dotOn = true;
+            _hud.UpdateStatus(0, false, true);
             _uiTimer.Start();
 
             _worker = new Thread(RecordLoop);
@@ -1114,49 +1930,82 @@ namespace SnapShot
             _worker.Start();
         }
 
+        private static int ComputeAdaptiveBitrate(int w, int h, int fps, RecordQuality q)
+        {
+            double bpp = (q == RecordQuality.SD) ? 0.12 : (q == RecordQuality.HD ? 0.18 : 0.28);
+            long raw = (long)Math.Round(w * (double)h * fps * bpp);
+            long minB = (q == RecordQuality.SD) ? 1500000L : (q == RecordQuality.HD ? 3000000L : 6000000L);
+            long maxB = (q == RecordQuality.SD) ? 6000000L : (q == RecordQuality.HD ? 12000000L : 22000000L);
+            if (raw < minB) raw = minB;
+            if (raw > maxB) raw = maxB;
+            return (int)raw;
+        }
+
         private void RecordLoop()
         {
+            bool timerBoosted = false;
             try
             {
+                // 提升 Windows 线程调度定时器精度至 1ms（默认 15.6ms 会导致 30fps 录制严重抖动掉帧）
+                timerBoosted = (NativeMethods.timeBeginPeriod(1) == 0);
+
                 if (_format == RecordFormat.Mp4)
                 {
                     int fps = (_quality == RecordQuality.SD) ? 15 : (_quality == RecordQuality.HD ? 24 : 30);
-                    int bitrate = (_quality == RecordQuality.SD) ? 2500000 : (_quality == RecordQuality.HD ? 5000000 : 10000000);
+                    int bitrate = ComputeAdaptiveBitrate(_captureRect.Width, _captureRect.Height, fps, _quality);
                     double frameIntervalMs = 1000.0 / fps;
-                    long frameDurationHns = 10000000L / fps;
+                    long defaultDurHns = 10000000L / fps;
 
                     using (NativeMethods.ScreenRegionCapturer cap = new NativeMethods.ScreenRegionCapturer(_captureRect))
                     using (Mp4SinkWriterEncoder enc = new Mp4SinkWriterEncoder(_tempPath, _captureRect.Width, _captureRect.Height, fps, bitrate))
                     {
-                        byte[] buf = new byte[cap.ByteLength];
                         Stopwatch sw = Stopwatch.StartNew();
                         double nextFrameMs = 0;
-                        long writtenHns = 0;
+                        double pausedAccumMs = 0;
+                        double pauseStartMs = -1;
+                        long lastTsHns = -1;
+
                         while (!_stopRequested && !_cancelRequested)
                         {
+                            double nowRawMs = sw.Elapsed.TotalMilliseconds;
                             if (_paused)
                             {
-                                Thread.Sleep(40);
-                                nextFrameMs = sw.Elapsed.TotalMilliseconds;
+                                if (pauseStartMs < 0) pauseStartMs = nowRawMs;
+                                Thread.Sleep(30);
                                 continue;
                             }
-                            double nowMs = sw.Elapsed.TotalMilliseconds;
-                            if (nowMs < nextFrameMs)
+                            if (pauseStartMs >= 0)
                             {
-                                int wait = (int)(nextFrameMs - nowMs);
-                                if (wait > 1) Thread.Sleep(Math.Min(wait, 15));
+                                pausedAccumMs += (nowRawMs - pauseStartMs);
+                                pauseStartMs = -1;
+                                nextFrameMs = nowRawMs - pausedAccumMs;
+                            }
+
+                            double recMs = nowRawMs - pausedAccumMs;
+                            if (recMs < nextFrameMs)
+                            {
+                                int wait = (int)(nextFrameMs - recMs);
+                                if (wait > 1) Thread.Sleep(Math.Min(wait, 12));
                                 continue;
                             }
-                            if (cap.CaptureToBuffer(buf))
+
+                            // 零托管拷贝直传 Media Foundation + 绘制真实鼠标光标
+                            IntPtr rawPtr = cap.CaptureRawPtr(true);
+                            if (rawPtr != IntPtr.Zero)
                             {
-                                enc.WriteFrameTopDown(buf, cap.Stride, writtenHns, frameDurationHns);
-                                writtenHns += frameDurationHns;
+                                long tsHns = (long)Math.Round(recMs * 10000.0);
+                                if (lastTsHns >= 0 && tsHns <= lastTsHns) tsHns = lastTsHns + 10000L;
+                                long durHns = (lastTsHns >= 0) ? Math.Max(defaultDurHns / 2, tsHns - lastTsHns) : defaultDurHns;
+                                enc.WriteFrameFromPtr(rawPtr, cap.Stride, tsHns, durHns);
+                                lastTsHns = tsHns;
                                 _framesWritten++;
                             }
+
                             nextFrameMs += frameIntervalMs;
-                            if (sw.Elapsed.TotalMilliseconds - nextFrameMs > frameIntervalMs * 2)
+                            double afterMs = sw.Elapsed.TotalMilliseconds - pausedAccumMs;
+                            if (afterMs - nextFrameMs > frameIntervalMs * 1.5)
                             {
-                                nextFrameMs = sw.Elapsed.TotalMilliseconds;
+                                nextFrameMs = afterMs;
                             }
                         }
                         if (!_cancelRequested) enc.FinalizeFile();
@@ -1174,7 +2023,7 @@ namespace SnapShot
                         outW = maxW;
                     }
                     double frameIntervalMs = 1000.0 / fps;
-                    int delayCs = Math.Max(2, (int)Math.Round(100.0 / fps));
+                    int defaultDelayCs = Math.Max(2, (int)Math.Round(100.0 / fps));
 
                     using (NativeMethods.ScreenRegionCapturer cap = new NativeMethods.ScreenRegionCapturer(_captureRect))
                     using (AnimatedGifEncoder gif = new AnimatedGifEncoder(_tempPath, outW, outH))
@@ -1182,30 +2031,49 @@ namespace SnapShot
                         byte[] buf = new byte[cap.ByteLength];
                         Stopwatch sw = Stopwatch.StartNew();
                         double nextFrameMs = 0;
+                        double pausedAccumMs = 0;
+                        double pauseStartMs = -1;
+                        double lastRecMs = -1;
+
                         while (!_stopRequested && !_cancelRequested)
                         {
+                            double nowRawMs = sw.Elapsed.TotalMilliseconds;
                             if (_paused)
                             {
-                                Thread.Sleep(40);
-                                nextFrameMs = sw.Elapsed.TotalMilliseconds;
+                                if (pauseStartMs < 0) pauseStartMs = nowRawMs;
+                                Thread.Sleep(30);
                                 continue;
                             }
-                            double nowMs = sw.Elapsed.TotalMilliseconds;
-                            if (nowMs < nextFrameMs)
+                            if (pauseStartMs >= 0)
                             {
-                                int wait = (int)(nextFrameMs - nowMs);
-                                if (wait > 1) Thread.Sleep(Math.Min(wait, 20));
+                                pausedAccumMs += (nowRawMs - pauseStartMs);
+                                pauseStartMs = -1;
+                                nextFrameMs = nowRawMs - pausedAccumMs;
+                            }
+
+                            double recMs = nowRawMs - pausedAccumMs;
+                            if (recMs < nextFrameMs)
+                            {
+                                int wait = (int)(nextFrameMs - recMs);
+                                if (wait > 1) Thread.Sleep(Math.Min(wait, 15));
                                 continue;
                             }
-                            if (cap.CaptureToBuffer(buf))
+
+                            if (cap.CaptureToBuffer(buf, true))
                             {
+                                int delayCs = (lastRecMs >= 0)
+                                    ? Math.Max(2, Math.Min(100, (int)Math.Round((recMs - lastRecMs) / 10.0)))
+                                    : defaultDelayCs;
                                 gif.AddFrame(buf, _captureRect.Width, _captureRect.Height, cap.Stride, delayCs);
+                                lastRecMs = recMs;
                                 _framesWritten++;
                             }
+
                             nextFrameMs += frameIntervalMs;
-                            if (sw.Elapsed.TotalMilliseconds - nextFrameMs > frameIntervalMs * 2)
+                            double afterMs = sw.Elapsed.TotalMilliseconds - pausedAccumMs;
+                            if (afterMs - nextFrameMs > frameIntervalMs * 1.5)
                             {
-                                nextFrameMs = sw.Elapsed.TotalMilliseconds;
+                                nextFrameMs = afterMs;
                             }
                         }
                         if (!_cancelRequested) gif.FinalizeFile();
@@ -1216,12 +2084,20 @@ namespace SnapShot
             {
                 _workerError = ex.Message;
             }
+            finally
+            {
+                if (timerBoosted)
+                {
+                    try { NativeMethods.timeEndPeriod(1); } catch { }
+                }
+            }
         }
 
         private void CancelRecording()
         {
             _cancelRequested = true;
             _stopRequested = true;
+            StopCountdownUi();
             _uiTimer.Stop();
             if (_worker != null && _worker.IsAlive) _worker.Join(2000);
             TryDeleteTemp();
@@ -1230,6 +2106,11 @@ namespace SnapShot
 
         private void StopAndSave()
         {
+            if (_inCountdown)
+            {
+                CancelRecording();
+                return;
+            }
             if (_stopRequested) return;
             _stopRequested = true;
             _uiTimer.Stop();
@@ -1240,7 +2121,10 @@ namespace SnapShot
             string err = _workerError;
             string tempFile = _tempPath;
             int frames = _framesWritten;
+            int durSec = Math.Max(1, _elapsedSec);
             RecordFormat fmt = _format;
+            Rectangle rect = _captureRect;
+            Action<string, RecordFormat> onDone = OnCompleted;
 
             Close();
 
@@ -1254,45 +2138,10 @@ namespace SnapShot
                 return;
             }
 
-            using (SaveFileDialog sfd = new SaveFileDialog())
-            {
-                bool isMp4 = (fmt == RecordFormat.Mp4);
-                sfd.Title = isMp4 ? Lang.T("保存录屏 (MP4)", "Save Recording (MP4)") : Lang.T("保存录屏 (GIF)", "Save Recording (GIF)");
-                sfd.Filter = isMp4
-                    ? Lang.T("MP4 视频 (*.mp4)|*.mp4", "MP4 Video (*.mp4)|*.mp4")
-                    : Lang.T("GIF 动图 (*.gif)|*.gif", "GIF Animation (*.gif)|*.gif");
-                sfd.FileName = Lang.T("录屏_", "Record_") + DateTime.Now.ToString("yyyyMMdd_HHmmss") + (isMp4 ? ".mp4" : ".gif");
-                sfd.DefaultExt = isMp4 ? "mp4" : "gif";
-                if (sfd.ShowDialog() == DialogResult.OK)
-                {
-                    try
-                    {
-                        if (File.Exists(sfd.FileName)) File.Delete(sfd.FileName);
-                        File.Move(tempFile, sfd.FileName);
-                        if (OnCompleted != null) OnCompleted(sfd.FileName, fmt);
-                    }
-                    catch
-                    {
-                        try
-                        {
-                            File.Copy(tempFile, sfd.FileName, true);
-                            TryDeleteTempFile(tempFile);
-                            if (OnCompleted != null) OnCompleted(sfd.FileName, fmt);
-                        }
-                        catch (Exception ex2)
-                        {
-                            TryDeleteTempFile(tempFile);
-                            MessageBox.Show(Lang.T("保存录屏文件失败：\r\n", "Failed to save recording:\r\n") + ex2.Message,
-                                Lang.T("截图工具", "Cool Snapshot"),
-                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        }
-                    }
-                }
-                else
-                {
-                    TryDeleteTempFile(tempFile);
-                }
-            }
+            // 完全对齐 QQ：录制完成后弹出深色预览窗，底部提供「复制」与「下载」！
+            RecordPreviewForm preview = new RecordPreviewForm(tempFile, fmt, rect.Width, rect.Height, durSec, rect);
+            preview.OnSaved = onDone;
+            preview.Show();
         }
 
         private void TryDeleteTemp()
@@ -1320,6 +2169,7 @@ namespace SnapShot
             if (_disposed) return;
             _disposed = true;
             _stopRequested = true;
+            StopCountdownUi();
             if (_uiTimer != null) { _uiTimer.Stop(); _uiTimer.Dispose(); }
             if (_worker != null && _worker.IsAlive && Thread.CurrentThread != _worker)
             {

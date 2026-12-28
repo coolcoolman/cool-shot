@@ -27,7 +27,8 @@ cool-snapshot/
 ├── Annotation.cs             # 标注模型、共享字体缓存、点数组复用、哨兵文本测宽、马赛克生成
 ├── CaptureOverlayForm.cs     # 核心全屏遮罩、GDI 双底片、智能脏区合并、工具栏与零闪烁透明文本框
 ├── LongCaptureForm.cs        # 24bpp 超长垂直拼接引擎、增量缩略图、反截屏浮窗与自动滚动会话
-├── ScreenRecorder.cs         # 零依赖 Media Foundation H.264/MP4 与 GIF89a/LZW 录屏引擎及控制条
+├── ScreenRecorder.cs         # 零依赖 Media Foundation H.264/MP4 与 GIF89a/LZW 录屏引擎、3 秒倒计时与控制条
+├── RecordPreviewForm.cs      # 录屏预览窗（MP4 WPF MediaElement / GIF 动图循环播放 + 复制/下载）
 ├── PinForm.cs                # 置顶贴图窗（缩放夹紧、透明度、保存与关闭态防崩）
 ├── HotkeySettingsForm.cs     # 深色圆角 DPI 自适应键帽式快捷键设置窗
 ├── app.manifest              # Per-Monitor DPI v2 & Common Controls v6 清单

@@ -82,6 +82,44 @@ namespace SnapShot
             public int Y;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct CURSORINFO
+        {
+            public int cbSize;
+            public int flags;
+            public IntPtr hCursor;
+            public POINT ptScreenPos;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ICONINFO
+        {
+            public bool fIcon;
+            public int xHotspot;
+            public int yHotspot;
+            public IntPtr hbmMask;
+            public IntPtr hbmColor;
+        }
+
+        private const int CURSOR_SHOWING = 0x00000001;
+        private const int DI_NORMAL = 0x0003;
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorInfo(out CURSORINFO pci);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+
+        [DllImport("user32.dll")]
+        private static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon,
+            int cxWidth, int cyWidth, int istepIfAniCur, IntPtr hbrFlickerFreeDraw, int diFlags);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeEndPeriod(uint uPeriod);
+
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
 
@@ -290,27 +328,71 @@ namespace SnapShot
                 }
             }
 
-            public bool CaptureToBuffer(byte[] target)
+            private void DrawCursorOverlay()
             {
-                if (_disposed || _hdcMem == IntPtr.Zero || _pBits == IntPtr.Zero || target == null) return false;
-                int len = ByteLength;
-                if (len <= 0 || target.Length < len) return false;
+                try
+                {
+                    CURSORINFO ci = new CURSORINFO();
+                    ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+                    if (!GetCursorInfo(out ci) || (ci.flags & CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero)
+                        return;
 
+                    ICONINFO ii;
+                    int hx = 0, hy = 0;
+                    if (GetIconInfo(ci.hCursor, out ii))
+                    {
+                        hx = ii.xHotspot;
+                        hy = ii.yHotspot;
+                        if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+                        if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+                    }
+                    int drawX = ci.ptScreenPos.X - hx - _rect.X;
+                    int drawY = ci.ptScreenPos.Y - hy - _rect.Y;
+                    if (drawX > -64 && drawY > -64 && drawX < _rect.Width + 64 && drawY < _rect.Height + 64)
+                    {
+                        DrawIconEx(_hdcMem, drawX, drawY, ci.hCursor, 0, 0, 0, IntPtr.Zero, DI_NORMAL);
+                    }
+                }
+                catch { }
+            }
+
+            /// <summary>
+            /// 抓取屏幕选区并直接返回 Top-Down 32bpp BGRX 非托管像素指针（零托管拷贝，供 MP4 直传编码器）。
+            /// </summary>
+            public IntPtr CaptureRawPtr(bool drawCursor)
+            {
+                if (_disposed || _hdcMem == IntPtr.Zero || _pBits == IntPtr.Zero) return IntPtr.Zero;
                 IntPtr hdcScreen = GetDC(IntPtr.Zero);
-                if (hdcScreen == IntPtr.Zero) return false;
+                if (hdcScreen == IntPtr.Zero) return IntPtr.Zero;
                 try
                 {
                     bool ok = BitBlt(_hdcMem, 0, 0, _rect.Width, _rect.Height,
                         hdcScreen, _rect.X, _rect.Y, SRCCOPY | CAPTUREBLT);
-                    if (!ok) return false;
+                    if (!ok) return IntPtr.Zero;
+                    if (drawCursor) DrawCursorOverlay();
                     GdiFlush();
-                    Marshal.Copy(_pBits, target, 0, len);
-                    return true;
+                    return _pBits;
                 }
                 finally
                 {
                     ReleaseDC(IntPtr.Zero, hdcScreen);
                 }
+            }
+
+            public bool CaptureToBuffer(byte[] target)
+            {
+                return CaptureToBuffer(target, false);
+            }
+
+            public bool CaptureToBuffer(byte[] target, bool drawCursor)
+            {
+                if (_disposed || target == null) return false;
+                int len = ByteLength;
+                if (len <= 0 || target.Length < len) return false;
+                IntPtr pBits = CaptureRawPtr(drawCursor);
+                if (pBits == IntPtr.Zero) return false;
+                Marshal.Copy(pBits, target, 0, len);
+                return true;
             }
 
             public void Dispose()

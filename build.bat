@@ -13,7 +13,7 @@ if not exist "%CSC%" (
     /resource:logo.png,logo.png ^
     /out:截图工具.exe ^
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
-    AssemblyInfo.cs Program.cs NativeMethods.cs ConfigManager.cs Lang.cs IconHelper.cs Annotation.cs CaptureOverlayForm.cs LongCaptureForm.cs ScreenRecorder.cs PinForm.cs HotkeySettingsForm.cs TrayApplicationContext.cs
+    AssemblyInfo.cs Program.cs NativeMethods.cs ConfigManager.cs Lang.cs IconHelper.cs Annotation.cs CaptureOverlayForm.cs LongCaptureForm.cs ScreenRecorder.cs RecordPreviewForm.cs PinForm.cs HotkeySettingsForm.cs TrayApplicationContext.cs
 if errorlevel 1 (
     echo 编译失败
     pause
