@@ -52,6 +52,7 @@ namespace SnapShot
         private static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new Guid("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
         private static readonly Guid MF_MT_DEFAULT_STRIDE = new Guid("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
         private static readonly Guid MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS = new Guid("a634a91c-822b-41b9-a494-4de4643612b0");
+        private static readonly Guid MF_SINK_WRITER_DISABLE_THROTTLING = new Guid("08b845d8-2b74-4afe-9d53-be16d2d5ae4e");
 
         private const int MFVideoInterlace_Progressive = 2;
 
@@ -212,6 +213,7 @@ namespace SnapShot
         private uint _streamIndex;
         private bool _mfStarted = false;
         private bool _finalized = false;
+        private bool _hasSample = false;
         private bool _disposed = false;
 
         public int Width { get { return _width; } }
@@ -248,9 +250,13 @@ namespace SnapShot
             IMFMediaType inType = null;
             try
             {
+                // 关键修复：关闭硬编 MFT（避免部分 Intel 核显驱动 IntelControlLib.dll 在后台线程触发 ucrtbase 0xc0000409 闪退），
+                // 统一使用 Windows 内置高稳定度软件 H.264 编码器，并关闭写入节流保证帧率流畅。
                 Guid kHw = MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
-                CheckHr(MFCreateAttributes(out attrs, 1), "MFCreateAttributes");
-                attrs.SetUINT32(ref kHw, 1);
+                Guid kNoThrottle = MF_SINK_WRITER_DISABLE_THROTTLING;
+                CheckHr(MFCreateAttributes(out attrs, 2), "MFCreateAttributes");
+                attrs.SetUINT32(ref kHw, 0);
+                attrs.SetUINT32(ref kNoThrottle, 1);
 
                 CheckHr(MFCreateSinkWriterFromURL(outputPath, IntPtr.Zero, attrs, out _writer), "MFCreateSinkWriterFromURL");
 
@@ -275,7 +281,7 @@ namespace SnapShot
                 CheckHr(outType.SetUINT64(ref gPar, Pack2UInt32(1, 1)), "SetUINT64(par out)");
                 CheckHr(_writer.AddStream(outType, out _streamIndex), "AddStream");
 
-                // 输入流：RGB32（负数默认步长 = 直接接收 Top-Down DIB，无需逐行上下翻转，极速零开销！）
+                // 输入流：标准正 stride 底向上 RGB32（与 WriteFrameTopDown 翻转一致，全平台兼容）
                 CheckHr(MFCreateMediaType(out inType), "MFCreateMediaType(in)");
                 Guid gRgb32 = MFVideoFormat_RGB32;
                 Guid gStride = MF_MT_DEFAULT_STRIDE;
@@ -286,9 +292,7 @@ namespace SnapShot
                 CheckHr(inType.SetUINT64(ref gFrameSize, Pack2UInt32((uint)_width, (uint)_height)), "SetUINT64(frameSize in)");
                 CheckHr(inType.SetUINT64(ref gFrameRate, Pack2UInt32((uint)_fps, 1)), "SetUINT64(frameRate in)");
                 CheckHr(inType.SetUINT64(ref gPar, Pack2UInt32(1, 1)), "SetUINT64(par in)");
-                // 负数 stride：告诉 Media Foundation 源缓冲是自顶向下 (Top-Down)
-                int negStride = _stride;
-                CheckHr(inType.SetUINT32(ref gStride, unchecked((uint)negStride)), "SetUINT32(stride in)");
+                CheckHr(inType.SetUINT32(ref gStride, (uint)_stride), "SetUINT32(stride in)");
                 CheckHr(_writer.SetInputMediaType(_streamIndex, inType, null), "SetInputMediaType");
 
                 CheckHr(_writer.BeginWriting(), "BeginWriting");
@@ -342,6 +346,7 @@ namespace SnapShot
                 CheckHr(sample.SetSampleTime(timestampHns), "SetSampleTime");
                 CheckHr(sample.SetSampleDuration(durationHns > 0 ? durationHns : _frameDurationHns), "SetSampleDuration");
                 CheckHr(_writer.WriteSample(_streamIndex, sample), "WriteSample");
+                _hasSample = true;
             }
             finally
             {
@@ -354,7 +359,10 @@ namespace SnapShot
         {
             if (_disposed || _finalized || _writer == null) return;
             _finalized = true;
-            _writer.DoFinalize();
+            if (_hasSample)
+            {
+                _writer.DoFinalize();
+            }
         }
 
         public void Dispose()
@@ -368,7 +376,7 @@ namespace SnapShot
                     if (!_finalized)
                     {
                         _finalized = true;
-                        _writer.DoFinalize();
+                        if (_hasSample) _writer.DoFinalize();
                     }
                 }
                 catch { }
@@ -1095,6 +1103,7 @@ namespace SnapShot
 
             _worker = new Thread(RecordLoop);
             _worker.IsBackground = true;
+            _worker.SetApartmentState(ApartmentState.MTA);
             _worker.Name = "CoolSnapshotRecorder";
             _worker.Start();
         }

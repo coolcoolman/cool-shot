@@ -647,7 +647,7 @@ namespace SnapShot
         private Rectangle _recExitRect = Rectangle.Empty;
         private string _hoverRecId = "";
         private Rectangle _prevRecBarRect = Rectangle.Empty;
-        private ContextMenuStrip _qualityMenu;
+        private DarkQualityPopup _qualityMenu;
 
         // 回调
         public Action<Bitmap, Point> OnPinRequested;
@@ -4178,34 +4178,197 @@ namespace SnapShot
             return true;
         }
 
+        private sealed class DarkQualityPopup : Form
+        {
+            private readonly float _s;
+            private readonly string[] _labels;
+            private readonly int _selectedIndex;
+            private readonly Font _font;
+            private readonly Action<int> _onSelect;
+            private readonly int _itemH;
+            private readonly int _padY;
+            private int _hoverIdx = -1;
+
+            public DarkQualityPopup(Point anchorBottomLeft, Point anchorTopLeft, Rectangle monitorBounds, float s,
+                string[] labels, int selectedIndex, Action<int> onSelect)
+            {
+                _s = s;
+                _labels = labels;
+                _selectedIndex = selectedIndex;
+                _onSelect = onSelect;
+                _font = new Font("Microsoft YaHei UI", 11.5f * _s, FontStyle.Regular, GraphicsUnit.Pixel);
+                _itemH = (int)Math.Round(30 * _s);
+                _padY = (int)Math.Round(5 * _s);
+
+                int maxW = (int)Math.Round(104 * _s);
+                for (int i = 0; i < labels.Length; i++)
+                {
+                    Size sz = TextRenderer.MeasureText(labels[i], _font);
+                    int iw = sz.Width + (int)Math.Round(42 * _s);
+                    if (iw > maxW) maxW = iw;
+                }
+                int w = maxW;
+                int h = _padY * 2 + _itemH * labels.Length;
+
+                int x = anchorBottomLeft.X;
+                int y = anchorBottomLeft.Y + (int)Math.Round(4 * _s);
+                if (x + w > monitorBounds.Right - 8) x = monitorBounds.Right - w - 8;
+                if (x < monitorBounds.Left + 8) x = monitorBounds.Left + 8;
+                if (y + h > monitorBounds.Bottom - 8) y = anchorTopLeft.Y - h - (int)Math.Round(4 * _s);
+                if (y < monitorBounds.Top + 8) y = monitorBounds.Top + 8;
+
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.Manual;
+                Bounds = new Rectangle(x, y, w, h);
+                TopMost = true;
+                ShowInTaskbar = false;
+                DoubleBuffered = true;
+                KeyPreview = true;
+                BackColor = Color.FromArgb(34, 35, 40);
+                using (GraphicsPath gp = IconHelper.RoundedRect(new RectangleF(0, 0, w, h), 8 * _s))
+                {
+                    Region = new Region(gp);
+                }
+            }
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    CreateParams cp = base.CreateParams;
+                    cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+                    return cp;
+                }
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                int idx = (e.Y - _padY) / _itemH;
+                if (idx < 0 || idx >= _labels.Length) idx = -1;
+                if (idx != _hoverIdx)
+                {
+                    _hoverIdx = idx;
+                    Invalidate();
+                }
+                Cursor = (idx >= 0) ? Cursors.Hand : Cursors.Default;
+            }
+
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                if (e.Button != MouseButtons.Left) { Close(); return; }
+                int idx = (e.Y - _padY) / _itemH;
+                if (idx >= 0 && idx < _labels.Length)
+                {
+                    Close();
+                    if (_onSelect != null) _onSelect(idx);
+                }
+            }
+
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                base.OnKeyDown(e);
+                if (e.KeyCode == Keys.Escape) Close();
+            }
+
+            protected override void OnDeactivate(EventArgs e)
+            {
+                base.OnDeactivate(e);
+                if (!IsDisposed) Close();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(34, 35, 40)))
+                {
+                    g.FillRectangle(bg, 0, 0, Width, Height);
+                }
+
+                int padX = (int)Math.Round(6 * _s);
+                for (int i = 0; i < _labels.Length; i++)
+                {
+                    Rectangle r = new Rectangle(padX, _padY + i * _itemH, Width - padX * 2, _itemH);
+                    if (i == _hoverIdx)
+                    {
+                        using (GraphicsPath hp = IconHelper.RoundedRect(r, 5 * _s))
+                        using (SolidBrush hb = new SolidBrush(Color.FromArgb(52, 54, 62)))
+                        {
+                            g.FillPath(hb, hp);
+                        }
+                    }
+
+                    bool sel = (i == _selectedIndex);
+                    if (sel)
+                    {
+                        using (Pen cp = new Pen(Color.FromArgb(0, 153, 255), Math.Max(1.8f, 1.8f * _s)))
+                        {
+                            cp.StartCap = LineCap.Round;
+                            cp.EndCap = LineCap.Round;
+                            cp.LineJoin = LineJoin.Round;
+                            float cx = r.X + 10 * _s;
+                            float cy = r.Y + r.Height / 2f;
+                            g.DrawLines(cp, new PointF[]
+                            {
+                                new PointF(cx - 4 * _s, cy + 0.5f * _s),
+                                new PointF(cx - 1 * _s, cy + 3.5f * _s),
+                                new PointF(cx + 4.5f * _s, cy - 3.5f * _s)
+                            });
+                        }
+                    }
+
+                    using (SolidBrush tb = new SolidBrush(sel ? Color.White : Color.FromArgb(220, 224, 232)))
+                    {
+                        SizeF sz = g.MeasureString(_labels[i], _font);
+                        g.DrawString(_labels[i], _font, tb, r.X + 22 * _s, r.Y + (r.Height - sz.Height) / 2f + 0.5f);
+                    }
+                }
+
+                using (Pen bd = new Pen(Color.FromArgb(58, 255, 255, 255), 1f))
+                using (GraphicsPath bp = IconHelper.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 8 * _s))
+                {
+                    g.DrawPath(bd, bp);
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing && _font != null) _font.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
         private void ShowQualityMenu()
         {
-            if (_qualityMenu != null) { _qualityMenu.Dispose(); _qualityMenu = null; }
-            _qualityMenu = new ContextMenuStrip();
-            _qualityMenu.BackColor = Color.FromArgb(38, 39, 43);
-            _qualityMenu.ForeColor = Color.White;
-            _qualityMenu.ShowImageMargin = true;
+            if (_qualityMenu != null) { if (!_qualityMenu.IsDisposed) _qualityMenu.Close(); _qualityMenu.Dispose(); _qualityMenu = null; }
             RecordQuality[] qs = new RecordQuality[] { RecordQuality.SD, RecordQuality.HD, RecordQuality.Ultra };
+            string[] labels = new string[qs.Length];
+            int selIdx = 0;
             for (int i = 0; i < qs.Length; i++)
             {
                 RecordQuality q = qs[i];
+                if (_recordQuality == q) selIdx = i;
                 string extra = (_recordFormat == RecordFormat.Mp4)
                     ? (q == RecordQuality.SD ? " (15fps)" : (q == RecordQuality.HD ? " (24fps)" : " (30fps)"))
                     : (q == RecordQuality.SD ? " (10fps)" : (q == RecordQuality.HD ? " (15fps)" : " (20fps)"));
-                ToolStripMenuItem mi = new ToolStripMenuItem(GetRecordQualityLabel(q) + extra);
-                mi.ForeColor = Color.White;
-                mi.BackColor = Color.FromArgb(38, 39, 43);
-                mi.Checked = (_recordQuality == q);
-                mi.Click += delegate
-                {
-                    _recordQuality = q;
-                    LayoutRecordBar();
-                    FlushDirty(new Rectangle[] { ExpandRect(_recBarRect, Sc(10)) });
-                };
-                _qualityMenu.Items.Add(mi);
+                labels[i] = GetRecordQualityLabel(q) + extra;
             }
-            Point screenPt = new Point(_virtualBounds.X + _recQualityRect.Left, _virtualBounds.Y + _recQualityRect.Bottom + Sc(2));
-            _qualityMenu.Show(screenPt);
+            Rectangle mon = Screen.FromRectangle(new Rectangle(
+                _virtualBounds.X + _recQualityRect.X, _virtualBounds.Y + _recQualityRect.Y,
+                Math.Max(1, _recQualityRect.Width), Math.Max(1, _recQualityRect.Height))).Bounds;
+            Point botLeft = new Point(_virtualBounds.X + _recQualityRect.Left, _virtualBounds.Y + _recQualityRect.Bottom);
+            Point topLeft = new Point(_virtualBounds.X + _recQualityRect.Left, _virtualBounds.Y + _recQualityRect.Top);
+            _qualityMenu = new DarkQualityPopup(botLeft, topLeft, mon, _s, labels, selIdx, delegate(int idx)
+            {
+                _recordQuality = qs[idx];
+                LayoutRecordBar();
+                FlushDirty(new Rectangle[] { ExpandRect(_recBarRect, Sc(10)) });
+            });
+            _qualityMenu.Show(this);
         }
 
         private void StartRecordingFromOverlay()
