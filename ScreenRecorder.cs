@@ -281,7 +281,7 @@ namespace SnapShot
                 CheckHr(outType.SetUINT64(ref gPar, Pack2UInt32(1, 1)), "SetUINT64(par out)");
                 CheckHr(_writer.AddStream(outType, out _streamIndex), "AddStream");
 
-                // 输入流：标准正 stride 底向上 RGB32（与 WriteFrameTopDown 翻转一致，全平台兼容）
+                // 输入流：标准 Top-Down RGB32（与 ScreenRegionCapturer 直接输出一致，零翻转极速拷贝）
                 CheckHr(MFCreateMediaType(out inType), "MFCreateMediaType(in)");
                 Guid gRgb32 = MFVideoFormat_RGB32;
                 Guid gStride = MF_MT_DEFAULT_STRIDE;
@@ -328,11 +328,17 @@ namespace SnapShot
                 try
                 {
                     int copyLen = Math.Min(_stride, srcStride);
-                    // 某些 H.264 MFT 对负 stride 兼容性差，统一翻转为标准正 stride 底向上 RGB32
-                    for (int y = 0; y < _height; y++)
+                    if (copyLen == _stride && srcStride == _stride)
                     {
-                        int srcRow = (_height - 1 - y) * srcStride;
-                        Marshal.Copy(srcBgrx, srcRow, IntPtr.Add(pData, y * _stride), copyLen);
+                        // Media Foundation 软件 RGB32 -> H.264 转换器直接按 Top-Down 读取，无需翻转，单次拷贝极速完成！
+                        Marshal.Copy(srcBgrx, 0, pData, (int)bufLen);
+                    }
+                    else
+                    {
+                        for (int y = 0; y < _height; y++)
+                        {
+                            Marshal.Copy(srcBgrx, y * srcStride, IntPtr.Add(pData, y * _stride), copyLen);
+                        }
                     }
                 }
                 finally
