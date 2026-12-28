@@ -1,0 +1,21 @@
+# 编译产物
+*.exe
+*.pdb
+*.dll
+*.user
+*.suo
+*.cache
+
+# 临时与日志
+*.log
+*.tmp
+*.bak
+Thumbs.db
+Desktop.ini
+
+# IDE / 编辑器
+.vs/
+.vscode/
+.idea/
+bin/
+obj/
