@@ -49,8 +49,13 @@
   - Pin screenshots on screen (`Ctrl+T` / `Ctrl+P`) with drag, wheel zoom (clamped to `4096px`), `Ctrl+Wheel` opacity, context menu copy/save, double-click or `Esc` close.
 - **System Tray & Global Hotkey**
   - Default `Ctrl + Alt + A`, customizable hotkey with conflict detection, 3-second delayed capture, and launch-at-startup toggle.
+- **Built-in Bilingual UI (Chinese / English)**
+  - Instant switching via the tray menu **Language (语言)** submenu or the **`中 | EN`** pill toggle in the Settings dialog, persisted automatically.
 
-## Quick Start
+## Download & Quick Start
+
+### Prebuilt Binary (Recommended)
+Download `CoolSnapshot.exe` (~`300 KB`, portable single executable, no installer needed) from [GitHub Releases](https://github.com/coolcoolman/cool-snapshot/releases/latest).
 
 ### Requirements
 - Windows 10 / 11

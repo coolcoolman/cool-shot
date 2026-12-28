@@ -739,7 +739,7 @@ namespace SnapShot
                 using (SolidBrush fg = new SolidBrush(Color.FromArgb(236, 238, 242)))
                 using (SolidBrush dim = new SolidBrush(Color.FromArgb(166, 172, 182)))
                 {
-                    g.DrawString("长截图预览", ft, fg, pad, (int)Math.Round(9 * _s));
+                    g.DrawString(Lang.T("长截图预览", "Preview"), ft, fg, pad, (int)Math.Round(9 * _s));
                     string dimTxt = _stitcher.Width.ToString() + " × " + _stitcher.TotalHeight.ToString();
                     SizeF sz = g.MeasureString(dimTxt, ft);
                     g.DrawString(dimTxt, ft, dim, Width - pad - sz.Width, (int)Math.Round(9 * _s));
@@ -887,7 +887,7 @@ namespace SnapShot
                 using (Font ft = new Font("Microsoft YaHei UI", 11.5f * _s, FontStyle.Regular, GraphicsUnit.Pixel))
                 using (SolidBrush fg = new SolidBrush(Color.White))
                 {
-                    string lbl = _autoScrolling ? "停止滚动" : "自动滚动";
+                    string lbl = _autoScrolling ? Lang.T("停止滚动", "Stop") : Lang.T("自动滚动", "Auto-Scroll");
                     SizeF sz = g.MeasureString(lbl, ft);
                     g.DrawString(lbl, ft, fg,
                         _btnAuto.X + (_btnAuto.Width - sz.Width) / 2f + 6 * _s,
@@ -1015,7 +1015,7 @@ namespace SnapShot
             _borders.Add(new BorderBarForm(new Rectangle(screenRect.Left - bw - gapOut, screenRect.Top - gapOut, bw, screenRect.Height + gapOut * 2)));
             _borders.Add(new BorderBarForm(new Rectangle(screenRect.Right + gapOut, screenRect.Top - gapOut, bw, screenRect.Height + gapOut * 2)));
 
-            _hint = new HintTipForm(screenRect, "请缓慢滚动页面，或点击 自动滚动 开始截长图", _s);
+            _hint = new HintTipForm(screenRect, Lang.T("请缓慢滚动页面，或点击 自动滚动 开始截长图", "Scroll slowly or click Auto-Scroll to capture"), _s);
 
             int pvGap = (int)Math.Round(10 * _s);
             int pvX = screenRect.Right + pvGap;
@@ -1083,7 +1083,7 @@ namespace SnapShot
             if (_disposed || !_autoScrolling) return;
             if (_stitcher.IsMaxReached)
             {
-                StopAutoScrollWithHint("已达到长截图最大长度 (60000px)");
+                StopAutoScrollWithHint(Lang.T("已达到长截图最大长度 (60000px)", "Max length reached (60000px)"));
                 return;
             }
             Cursor.Position = new Point(_captureRect.Left + _captureRect.Width / 2,
@@ -1106,7 +1106,7 @@ namespace SnapShot
             }
             else if (added == -1)
             {
-                StopAutoScrollWithHint("已达到长截图最大长度 (60000px)");
+                StopAutoScrollWithHint(Lang.T("已达到长截图最大长度 (60000px)", "Max length reached (60000px)"));
             }
             else if (_autoScrolling)
             {
@@ -1115,7 +1115,7 @@ namespace SnapShot
                     _staleCount++;
                     if (_staleCount >= 12)
                     {
-                        StopAutoScrollWithHint("已滚动到页面底部");
+                        StopAutoScrollWithHint(Lang.T("已滚动到页面底部", "Reached bottom of page"));
                     }
                 }
                 else
@@ -1166,7 +1166,7 @@ namespace SnapShot
             }
             else
             {
-                SaveBitmapWithDialog(full, "图片过长无法直接放入剪贴板，请选择位置保存 PNG");
+                SaveBitmapWithDialog(full, Lang.T("图片过长无法直接放入剪贴板，请选择位置保存 PNG", "Image too tall for clipboard. Please save as PNG."));
                 full.Dispose();
             }
         }
@@ -1178,7 +1178,7 @@ namespace SnapShot
             Bitmap full = _stitcher.BuildFullBitmap();
             Close();
             if (full == null) return;
-            SaveBitmapWithDialog(full, "保存长截图");
+            SaveBitmapWithDialog(full, Lang.T("保存长截图", "Save Long Screenshot"));
             full.Dispose();
         }
 
@@ -1187,8 +1187,8 @@ namespace SnapShot
             using (SaveFileDialog sfd = new SaveFileDialog())
             {
                 sfd.Title = title;
-                sfd.Filter = "PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg";
-                sfd.FileName = "长截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                sfd.Filter = Lang.T("PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg", "PNG Image (*.png)|*.png|JPEG Image (*.jpg)|*.jpg");
+                sfd.FileName = Lang.T("长截图_", "LongCapture_") + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
                 sfd.DefaultExt = "png";
                 if (sfd.ShowDialog() == DialogResult.OK)
                 {
@@ -1200,7 +1200,8 @@ namespace SnapShot
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show("保存长截图失败：\r\n" + ex.Message, "截图工具",
+                        MessageBox.Show(Lang.T("保存长截图失败：\r\n", "Failed to save long screenshot:\r\n") + ex.Message,
+                            Lang.T("截图工具", "Cool Snapshot"),
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                 }

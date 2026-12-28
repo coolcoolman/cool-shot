@@ -12,7 +12,8 @@
    - **Capture Now** (displays current hotkey or conflict state)
    - **Delay Capture (3s)** (great for menus and tooltips)
    - **Close All Pins** (shown only when pin windows exist)
-   - **Hotkey Settings...**
+   - **Hotkey Settings...** (includes a live **`中 | EN`** toggle pill in the top bar)
+   - **Language (语言)** → `简体中文` / `English` (applies immediately and saves to `config.ini`)
    - **Launch at Startup**
    - **Exit**
 

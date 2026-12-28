@@ -21,11 +21,16 @@ namespace SnapShot
 
         // 交互区域
         private Rectangle _closeBtnRect;
+        private Rectangle _langZhRect;
+        private Rectangle _langEnRect;
         private Rectangle _hotkeyBoxRect;
         private Rectangle _btnResetRect;
         private Rectangle _btnSaveRect;
         private Rectangle _btnCancelRect;
         private string _hoverId = "";
+        private bool _hasCustomHint = false;
+
+        public Action<string> OnLanguageChanged;
 
         // 配色（与 QQNT 深色截图工具统一）
         private static readonly Color BgColor = Color.FromArgb(38, 39, 43);
@@ -53,11 +58,14 @@ namespace SnapShot
 
             if (string.IsNullOrEmpty(statusHint))
             {
-                _statusText = "支持 Ctrl / Alt / Shift + 字母/数字，或单独 F1~F12。";
+                _hasCustomHint = false;
+                _statusText = Lang.T("支持 Ctrl / Alt / Shift + 字母/数字，或单独 F1~F12。",
+                                     "Supports Ctrl / Alt / Shift + key, or standalone F1~F12.");
                 _statusColor = TextSub;
             }
             else
             {
+                _hasCustomHint = true;
                 _statusText = statusHint;
                 _statusColor = DangerColor;
             }
@@ -72,7 +80,7 @@ namespace SnapShot
             TopMost = true;
             ShowInTaskbar = false;
             BackColor = BgColor;
-            Text = "快捷键设置 - 截图工具";
+            Text = Lang.T("快捷键设置 - 截图工具", "Settings - Cool Snapshot");
             Icon = IconHelper.CreateAppIcon();
             _logoBmp = IconHelper.LoadAppLogo();
             ResumeLayout(false);
@@ -105,13 +113,18 @@ namespace SnapShot
         {
             int pad = Sc(22);
             _closeBtnRect = new Rectangle(Width - Sc(38), Sc(10), Sc(28), Sc(28));
+            int pillW = Sc(34);
+            int pillH = Sc(22);
+            int pillY = Sc(13);
+            _langEnRect = new Rectangle(_closeBtnRect.Left - Sc(10) - pillW, pillY, pillW, pillH);
+            _langZhRect = new Rectangle(_langEnRect.Left - Sc(2) - pillW, pillY, pillW, pillH);
             _hotkeyBoxRect = new Rectangle(pad, Sc(82), Width - pad * 2, Sc(56));
 
             int btnH = Sc(34);
             int btnY = Height - pad - btnH;
-            _btnResetRect = new Rectangle(pad, btnY, Sc(88), btnH);
-            _btnCancelRect = new Rectangle(Width - pad - Sc(76), btnY, Sc(76), btnH);
-            _btnSaveRect = new Rectangle(_btnCancelRect.Left - Sc(10) - Sc(102), btnY, Sc(102), btnH);
+            _btnResetRect = new Rectangle(pad, btnY, Sc(94), btnH);
+            _btnCancelRect = new Rectangle(Width - pad - Sc(80), btnY, Sc(80), btnH);
+            _btnSaveRect = new Rectangle(_btnCancelRect.Left - Sc(10) - Sc(112), btnY, Sc(112), btnH);
         }
 
         private List<string> GetKeyTokens()
@@ -156,7 +169,9 @@ namespace SnapShot
             bool isFnKey = (k >= Keys.F1 && k <= Keys.F12);
             if (mods == 0 && !isFnKey)
             {
-                _statusText = "请搭配 Ctrl / Alt / Shift 使用，或直接按 F1~F12。";
+                _hasCustomHint = true;
+                _statusText = Lang.T("请搭配 Ctrl / Alt / Shift 使用，或直接按 F1~F12。",
+                                     "Combine with Ctrl / Alt / Shift, or press F1~F12.");
                 _statusColor = DangerColor;
                 Invalidate();
                 return;
@@ -164,7 +179,9 @@ namespace SnapShot
 
             _mods = mods;
             _key = k;
-            _statusText = "已捕获新快捷键，点击“保存并应用”立即生效。";
+            _hasCustomHint = true;
+            _statusText = Lang.T("已捕获新快捷键，点击“保存并应用”立即生效。",
+                                 "Captured. Click \"Save & Apply\" to activate.");
             _statusColor = Color.FromArgb(64, 180, 255);
             Invalidate();
         }
@@ -186,11 +203,23 @@ namespace SnapShot
                 Close();
                 return;
             }
+            if (_langZhRect.Contains(e.Location))
+            {
+                SwitchLanguage("zh");
+                return;
+            }
+            if (_langEnRect.Contains(e.Location))
+            {
+                SwitchLanguage("en");
+                return;
+            }
             if (_btnResetRect.Contains(e.Location))
             {
                 _mods = NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT;
                 _key = Keys.A;
-                _statusText = "已恢复默认快捷键 Ctrl + Alt + A，点击保存生效。";
+                _hasCustomHint = true;
+                _statusText = Lang.T("已恢复默认快捷键 Ctrl + Alt + A，点击保存生效。",
+                                     "Reset to Ctrl + Alt + A. Click Save to apply.");
                 _statusColor = Color.FromArgb(64, 180, 255);
                 _keyBoxFocused = true;
                 Invalidate();
@@ -209,6 +238,20 @@ namespace SnapShot
             _dragStartWin = Location;
         }
 
+        private void SwitchLanguage(string code)
+        {
+            if (Lang.Current == code) return;
+            Lang.Set(code);
+            Text = Lang.T("快捷键设置 - 截图工具", "Settings - Cool Snapshot");
+            if (!_hasCustomHint)
+            {
+                _statusText = Lang.T("支持 Ctrl / Alt / Shift + 字母/数字，或单独 F1~F12。",
+                                     "Supports Ctrl / Alt / Shift + key, or standalone F1~F12.");
+            }
+            if (OnLanguageChanged != null) OnLanguageChanged(code);
+            Invalidate();
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
@@ -223,6 +266,8 @@ namespace SnapShot
 
             string prev = _hoverId;
             if (_closeBtnRect.Contains(e.Location)) _hoverId = "close";
+            else if (_langZhRect.Contains(e.Location)) _hoverId = "lang_zh";
+            else if (_langEnRect.Contains(e.Location)) _hoverId = "lang_en";
             else if (_btnResetRect.Contains(e.Location)) _hoverId = "reset";
             else if (_btnSaveRect.Contains(e.Location)) _hoverId = "save";
             else if (_btnCancelRect.Contains(e.Location)) _hoverId = "cancel";
@@ -275,8 +320,11 @@ namespace SnapShot
             using (Font fTitle = new Font("Microsoft YaHei UI", 13.5f * _s, FontStyle.Bold, GraphicsUnit.Pixel))
             using (SolidBrush bTitle = new SolidBrush(TextMain))
             {
-                g.DrawString("快捷键设置", fTitle, bTitle, pad + Sc(28), Sc(14));
+                g.DrawString(Lang.T("快捷键设置", "Settings"), fTitle, bTitle, pad + Sc(28), Sc(14));
             }
+            // 语言切换胶囊（中文 / EN）
+            DrawLangPill(g, _langZhRect, "中", !Lang.IsEn, _hoverId == "lang_zh");
+            DrawLangPill(g, _langEnRect, "EN", Lang.IsEn, _hoverId == "lang_en");
             if (_hoverId == "close")
             {
                 using (GraphicsPath cp = IconHelper.RoundedRect(_closeBtnRect, Sc(5)))
@@ -306,7 +354,7 @@ namespace SnapShot
             using (Font fLabel = new Font("Microsoft YaHei UI", 12.2f * _s, FontStyle.Regular, GraphicsUnit.Pixel))
             using (SolidBrush bLabel = new SolidBrush(TextSub))
             {
-                g.DrawString("请直接按下新的全局截图快捷键：", fLabel, bLabel, pad, Sc(56));
+                g.DrawString(Lang.T("请直接按下新的全局截图快捷键：", "Press a new global capture shortcut:"), fLabel, bLabel, pad, Sc(56));
             }
 
             // 键帽式快捷键显示框
@@ -330,9 +378,31 @@ namespace SnapShot
             }
 
             // 底部按钮
-            DrawButton(g, _btnResetRect, "恢复默认", false, _hoverId == "reset");
-            DrawButton(g, _btnSaveRect, "保存并应用", true, _hoverId == "save");
-            DrawButton(g, _btnCancelRect, "取消", false, _hoverId == "cancel");
+            DrawButton(g, _btnResetRect, Lang.T("恢复默认", "Reset"), false, _hoverId == "reset");
+            DrawButton(g, _btnSaveRect, Lang.T("保存并应用", "Save & Apply"), true, _hoverId == "save");
+            DrawButton(g, _btnCancelRect, Lang.T("取消", "Cancel"), false, _hoverId == "cancel");
+        }
+
+        private void DrawLangPill(Graphics g, Rectangle rect, string text, bool active, bool hover)
+        {
+            Color bg = active ? QqBlue : (hover ? BtnGhostHover : BoxBgColor);
+            using (GraphicsPath gp = IconHelper.RoundedRect(rect, Sc(5)))
+            using (SolidBrush b = new SolidBrush(bg))
+            {
+                g.FillPath(b, gp);
+                if (!active)
+                {
+                    using (Pen p = new Pen(BorderColor, 1f)) g.DrawPath(p, gp);
+                }
+            }
+            using (Font f = new Font("Microsoft YaHei UI", 10.5f * _s, active ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel))
+            using (SolidBrush tb = new SolidBrush(active ? Color.White : TextSub))
+            {
+                SizeF sz = g.MeasureString(text, f);
+                g.DrawString(text, f, tb,
+                    rect.X + (rect.Width - sz.Width) / 2f,
+                    rect.Y + (rect.Height - sz.Height) / 2f + 0.5f);
+            }
         }
 
         private void DrawMiniLogo(Graphics g, RectangleF r)

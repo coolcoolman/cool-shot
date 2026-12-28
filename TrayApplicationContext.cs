@@ -40,8 +40,14 @@ namespace SnapShot
         private readonly NotifyIcon _trayIcon;
         private readonly ContextMenuStrip _trayMenu;
         private readonly ToolStripMenuItem _miCapture;
+        private readonly ToolStripMenuItem _miDelay;
         private readonly ToolStripMenuItem _miClosePins;
+        private readonly ToolStripMenuItem _miHotkey;
+        private readonly ToolStripMenuItem _miLang;
+        private readonly ToolStripMenuItem _miLangZh;
+        private readonly ToolStripMenuItem _miLangEn;
         private readonly ToolStripMenuItem _miAutoStart;
+        private readonly ToolStripMenuItem _miExit;
         private readonly HotkeyWindow _hotkeyWindow;
         private readonly AppConfig _config;
         private readonly Timer _delayTimer;
@@ -57,6 +63,7 @@ namespace SnapShot
         public TrayApplicationContext()
         {
             _config = ConfigManager.Load();
+            Lang.Set(_config.Language);
             _appIcon = IconHelper.CreateAppIcon();
             _hotkeyWindow = new HotkeyWindow();
             _hotkeyWindow.OnHotkeyPressed = delegate { StartCapture(); };
@@ -90,27 +97,37 @@ namespace SnapShot
             _miCapture.Click += delegate { StartCapture(); };
             _trayMenu.Items.Add(_miCapture);
 
-            ToolStripMenuItem miDelay = new ToolStripMenuItem("延迟 3 秒截图");
-            miDelay.Click += delegate
+            _miDelay = new ToolStripMenuItem();
+            _miDelay.Click += delegate
             {
-                _trayIcon.ShowBalloonTip(1500, "截图工具", "将在 3 秒后开始截图...", ToolTipIcon.Info);
+                SafeShowBalloon(1500, Lang.T("截图工具", "Cool Snapshot"),
+                    Lang.T("将在 3 秒后开始截图...", "Capturing in 3 seconds..."), ToolTipIcon.Info);
                 _delayTimer.Stop();
                 _delayTimer.Start();
             };
-            _trayMenu.Items.Add(miDelay);
+            _trayMenu.Items.Add(_miDelay);
 
-            _miClosePins = new ToolStripMenuItem("关闭所有贴图");
+            _miClosePins = new ToolStripMenuItem();
             _miClosePins.Visible = false;
             _miClosePins.Click += delegate { CloseAllPins(); };
             _trayMenu.Items.Add(_miClosePins);
 
             _trayMenu.Items.Add(new ToolStripSeparator());
 
-            ToolStripMenuItem miHotkey = new ToolStripMenuItem("快捷键设置...");
-            miHotkey.Click += delegate { OpenHotkeySettings(""); };
-            _trayMenu.Items.Add(miHotkey);
+            _miHotkey = new ToolStripMenuItem();
+            _miHotkey.Click += delegate { OpenHotkeySettings(""); };
+            _trayMenu.Items.Add(_miHotkey);
 
-            _miAutoStart = new ToolStripMenuItem("开机自动启动");
+            _miLang = new ToolStripMenuItem("语言 / Language");
+            _miLangZh = new ToolStripMenuItem("简体中文");
+            _miLangZh.Click += delegate { ApplyLanguage("zh", true); };
+            _miLangEn = new ToolStripMenuItem("English");
+            _miLangEn.Click += delegate { ApplyLanguage("en", true); };
+            _miLang.DropDownItems.Add(_miLangZh);
+            _miLang.DropDownItems.Add(_miLangEn);
+            _trayMenu.Items.Add(_miLang);
+
+            _miAutoStart = new ToolStripMenuItem();
             _miAutoStart.Checked = _config.AutoStart;
             _miAutoStart.CheckOnClick = true;
             _miAutoStart.CheckedChanged += delegate
@@ -122,14 +139,16 @@ namespace SnapShot
 
             _trayMenu.Items.Add(new ToolStripSeparator());
 
-            ToolStripMenuItem miExit = new ToolStripMenuItem("退出");
-            miExit.Click += delegate { ExitApp(); };
-            _trayMenu.Items.Add(miExit);
+            _miExit = new ToolStripMenuItem();
+            _miExit.Click += delegate { ExitApp(); };
+            _trayMenu.Items.Add(_miExit);
 
             _trayMenu.Opening += delegate
             {
                 _miClosePins.Visible = (_pinForms.Count > 0);
-                _miClosePins.Text = "关闭所有贴图 (" + _pinForms.Count.ToString() + ")";
+                _miClosePins.Text = Lang.T("关闭所有贴图 (", "Close All Pins (") + _pinForms.Count.ToString() + ")";
+                _miLangZh.Checked = !Lang.IsEn;
+                _miLangEn.Checked = Lang.IsEn;
             };
 
             _trayIcon = new NotifyIcon();
@@ -146,15 +165,31 @@ namespace SnapShot
 
             if (ok)
             {
-                _trayIcon.ShowBalloonTip(2500, "截图工具已就绪",
-                    "按 " + _config.GetHotkeyDisplayText() + " 或点击托盘图标开始截图。",
+                SafeShowBalloon(2500, Lang.T("截图工具已就绪", "Cool Snapshot Ready"),
+                    Lang.T("按 " + _config.GetHotkeyDisplayText() + " 或点击托盘图标开始截图。",
+                           "Press " + _config.GetHotkeyDisplayText() + " or click the tray icon to capture."),
                     ToolTipIcon.Info);
             }
             else
             {
-                _trayIcon.ShowBalloonTip(4000, "热键被占用",
-                    "快捷键 " + _config.GetHotkeyDisplayText() + " 已被其他程序（如 QQ）占用。点击右键“快捷键设置”可更换，或先关闭冲突软件。",
+                SafeShowBalloon(4000, Lang.T("热键被占用", "Hotkey Conflict"),
+                    Lang.T("快捷键 " + _config.GetHotkeyDisplayText() + " 已被其他程序（如 QQ）占用。点击右键“快捷键设置”可更换，或先关闭冲突软件。",
+                           "Hotkey " + _config.GetHotkeyDisplayText() + " is already in use. Right-click Settings to change it."),
                     ToolTipIcon.Warning);
+            }
+        }
+
+        private void ApplyLanguage(string code, bool notify)
+        {
+            string norm = (!string.IsNullOrEmpty(code) && code.ToLowerInvariant().StartsWith("en")) ? "en" : "zh";
+            _config.Language = norm;
+            Lang.Set(norm);
+            ConfigManager.Save(_config);
+            UpdateLabels();
+            if (notify)
+            {
+                SafeShowBalloon(1500, Lang.T("语言已切换", "Language Updated"),
+                    Lang.T("已切换为简体中文。", "Switched to English."), ToolTipIcon.Info);
             }
         }
 
@@ -172,10 +207,19 @@ namespace SnapShot
         private void UpdateLabels()
         {
             string hk = _config.GetHotkeyDisplayText();
-            _miCapture.Text = _hotkeyRegistered ? ("立即截图 (" + hk + ")") : "立即截图 (热键冲突)";
+            _miCapture.Text = _hotkeyRegistered
+                ? Lang.T("立即截图 (" + hk + ")", "Capture Now (" + hk + ")")
+                : Lang.T("立即截图 (热键冲突)", "Capture Now (Hotkey Conflict)");
+            _miDelay.Text = Lang.T("延迟 3 秒截图", "Delay Capture (3s)");
+            _miHotkey.Text = Lang.T("快捷键设置...", "Hotkey Settings...");
+            _miLang.Text = Lang.T("语言 (Language)", "Language (语言)");
+            _miLangZh.Checked = !Lang.IsEn;
+            _miLangEn.Checked = Lang.IsEn;
+            _miAutoStart.Text = Lang.T("开机自动启动", "Launch at Startup");
+            _miExit.Text = Lang.T("退出", "Exit");
             _trayIcon.Text = _hotkeyRegistered
-                ? ("截图工具 - " + hk)
-                : ("截图工具 (热键被占用)");
+                ? (Lang.T("截图工具 - ", "Cool Snapshot - ") + hk)
+                : Lang.T("截图工具 (热键被占用)", "Cool Snapshot (Hotkey Conflict)");
         }
 
         private void SafeShowBalloon(int timeout, string title, string text, ToolTipIcon icon)
@@ -203,11 +247,16 @@ namespace SnapShot
                 {
                     if (string.IsNullOrEmpty(hint) && !_hotkeyRegistered)
                     {
-                        hint = "当前热键 " + _config.GetHotkeyDisplayText() + " 已被其他软件（如 QQ）占用，请更换或关闭冲突软件。";
+                        hint = Lang.T("当前热键 " + _config.GetHotkeyDisplayText() + " 已被其他软件（如 QQ）占用，请更换或关闭冲突软件。",
+                                      "Hotkey " + _config.GetHotkeyDisplayText() + " is occupied by another app. Please choose a different one.");
                     }
 
                     using (HotkeySettingsForm dlg = new HotkeySettingsForm(_config.Modifiers, _config.Key, hint))
                     {
+                        dlg.OnLanguageChanged = delegate(string langCode)
+                        {
+                            ApplyLanguage(langCode, false);
+                        };
                         if (dlg.ShowDialog() != DialogResult.OK) break;
 
                         uint oldMods = _config.Modifiers;
@@ -219,8 +268,8 @@ namespace SnapShot
                         {
                             ConfigManager.Save(_config);
                             UpdateLabels();
-                            SafeShowBalloon(2000, "快捷键已更新",
-                                "新截图快捷键：" + _config.GetHotkeyDisplayText(), ToolTipIcon.Info);
+                            SafeShowBalloon(2000, Lang.T("快捷键已更新", "Hotkey Updated"),
+                                Lang.T("新截图快捷键：", "New capture hotkey: ") + _config.GetHotkeyDisplayText(), ToolTipIcon.Info);
                             break;
                         }
                         else
@@ -230,7 +279,8 @@ namespace SnapShot
                             _config.Key = oldKey;
                             RegisterCurrentHotkey();
                             UpdateLabels();
-                            hint = "热键 " + failedText + " 也被占用，请尝试其他组合。";
+                            hint = Lang.T("热键 " + failedText + " 也被占用，请尝试其他组合。",
+                                          "Hotkey " + failedText + " is also in use. Try another combination.");
                         }
                     }
                 }
@@ -262,7 +312,8 @@ namespace SnapShot
             Rectangle virtualBounds = NativeMethods.GetVirtualScreenBounds();
             if (virtualBounds.Width < 1 || virtualBounds.Height < 1)
             {
-                SafeShowBalloon(2500, "截图失败", "无法读取当前屏幕尺寸，请稍后重试。", ToolTipIcon.Warning);
+                SafeShowBalloon(2500, Lang.T("截图失败", "Capture Failed"),
+                    Lang.T("无法读取当前屏幕尺寸，请稍后重试。", "Unable to read screen bounds. Please try again."), ToolTipIcon.Warning);
                 return;
             }
             List<Rectangle> winRects = NativeMethods.GetVisibleWindowRects(virtualBounds, excludes);
@@ -274,7 +325,8 @@ namespace SnapShot
             };
             _activeOverlay.OnCopied = delegate
             {
-                SafeShowBalloon(1200, "已复制到剪贴板", "截图已复制，可直接 Ctrl+V 粘贴。", ToolTipIcon.Info);
+                SafeShowBalloon(1200, Lang.T("已复制到剪贴板", "Copied to Clipboard"),
+                    Lang.T("截图已复制，可直接 Ctrl+V 粘贴。", "Screenshot copied. Press Ctrl+V to paste."), ToolTipIcon.Info);
             };
             _activeOverlay.OnLongCaptureRequested = delegate(Rectangle screenRect, Bitmap firstFrame)
             {
@@ -303,15 +355,17 @@ namespace SnapShot
             if (firstFrame == null || firstFrame.Width < 20 || firstFrame.Height < 40)
             {
                 if (firstFrame != null) firstFrame.Dispose();
-                SafeShowBalloon(2000, "长截图未启动", "选区尺寸过小或首帧无效。", ToolTipIcon.Warning);
+                SafeShowBalloon(2000, Lang.T("长截图未启动", "Long Capture Skipped"),
+                    Lang.T("选区尺寸过小或首帧无效。", "Selected region is too small or invalid."), ToolTipIcon.Warning);
                 return;
             }
             LongCaptureSession session = new LongCaptureSession(screenRect, firstFrame);
             firstFrame.Dispose();
             session.OnCompleted = delegate(Bitmap fullBmp)
             {
-                SafeShowBalloon(1800, "长截图已复制",
-                    "已拼接完成（" + fullBmp.Width.ToString() + " × " + fullBmp.Height.ToString() + "），可直接 Ctrl+V 粘贴。",
+                SafeShowBalloon(1800, Lang.T("长截图已复制", "Long Capture Copied"),
+                    Lang.T("已拼接完成（" + fullBmp.Width.ToString() + " × " + fullBmp.Height.ToString() + "），可直接 Ctrl+V 粘贴。",
+                           "Stitched (" + fullBmp.Width.ToString() + " × " + fullBmp.Height.ToString() + "). Press Ctrl+V to paste."),
                     ToolTipIcon.Info);
             };
             session.OnClosed = delegate

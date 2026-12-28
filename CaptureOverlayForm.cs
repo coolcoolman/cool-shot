@@ -649,7 +649,7 @@ namespace SnapShot
             AutoScaleMode = AutoScaleMode.None;
             Cursor = Cursors.Default;
             BackColor = Color.Black;
-            Text = "截图工具";
+            Text = Lang.T("截图工具", "Cool Snapshot");
             ResumeLayout(false);
 
             SetStyle(ControlStyles.AllPaintingInWmPaint |
@@ -1028,21 +1028,21 @@ namespace SnapShot
         private void BuildToolbarButtons()
         {
             _toolbarButtons.Clear();
-            AddToolBtn("rect", "矩形", DrawTool.Rect);
-            AddToolBtn("ellipse", "椭圆", DrawTool.Ellipse);
-            AddToolBtn("arrow", "箭头", DrawTool.Arrow);
-            AddToolBtn("brush", "画笔", DrawTool.Brush);
-            AddToolBtn("text", "文字", DrawTool.Text);
-            AddToolBtn("mosaic", "马赛克", DrawTool.Mosaic);
+            AddToolBtn("rect", Lang.T("矩形", "Rectangle"), DrawTool.Rect);
+            AddToolBtn("ellipse", Lang.T("椭圆", "Ellipse"), DrawTool.Ellipse);
+            AddToolBtn("arrow", Lang.T("箭头", "Arrow"), DrawTool.Arrow);
+            AddToolBtn("brush", Lang.T("画笔", "Brush"), DrawTool.Brush);
+            AddToolBtn("text", Lang.T("文字", "Text"), DrawTool.Text);
+            AddToolBtn("mosaic", Lang.T("马赛克", "Mosaic"), DrawTool.Mosaic);
             AddSep();
-            AddActionBtn("pin", "贴图 (Ctrl+T)");
-            AddActionBtn("longcap", "长截图");
+            AddActionBtn("pin", Lang.T("贴图 (Ctrl+T)", "Pin (Ctrl+T)"));
+            AddActionBtn("longcap", Lang.T("长截图", "Long Capture"));
             AddSep();
-            AddActionBtn("undo", "撤销 (Ctrl+Z)");
-            AddActionBtn("redo", "重做 (Ctrl+Y)");
-            AddActionBtn("save", "保存 (Ctrl+S)");
-            AddActionBtn("cancel", "取消 (Esc)");
-            AddActionBtn("ok", "完成 (Enter)");
+            AddActionBtn("undo", Lang.T("撤销 (Ctrl+Z)", "Undo (Ctrl+Z)"));
+            AddActionBtn("redo", Lang.T("重做 (Ctrl+Y)", "Redo (Ctrl+Y)"));
+            AddActionBtn("save", Lang.T("保存 (Ctrl+S)", "Save (Ctrl+S)"));
+            AddActionBtn("cancel", Lang.T("取消 (Esc)", "Cancel (Esc)"));
+            AddActionBtn("ok", Lang.T("完成 (Enter)", "Done (Enter)"));
         }
 
         private void AddToolBtn(string id, string tip, DrawTool tool)
@@ -1082,9 +1082,9 @@ namespace SnapShot
 
         private void GetCurrentToolRange(out float minV, out float maxV, out string label)
         {
-            if (_activeTool == DrawTool.Text) { minV = 12f; maxV = 48f; label = "字号"; }
-            else if (_activeTool == DrawTool.Mosaic) { minV = 4f; maxV = 24f; label = "大小"; }
-            else { minV = 1f; maxV = 16f; label = "粗细"; }
+            if (_activeTool == DrawTool.Text) { minV = 12f; maxV = 48f; label = Lang.T("字号", "Font"); }
+            else if (_activeTool == DrawTool.Mosaic) { minV = 4f; maxV = 24f; label = Lang.T("大小", "Size"); }
+            else { minV = 1f; maxV = 16f; label = Lang.T("粗细", "Width"); }
         }
 
         /// <summary>
@@ -1669,7 +1669,7 @@ namespace SnapShot
 
             if (_hoverGrip)
             {
-                tipText = "拖动工具栏";
+                tipText = Lang.T("拖动工具栏", "Drag toolbar");
                 anchorRect = _gripRect;
             }
             else if (!string.IsNullOrEmpty(_hoverBtnId))
@@ -2366,7 +2366,7 @@ namespace SnapShot
             }
 
             int x = badgeR.X + (int)Math.Ceiling(sz.Width) + Sc(18);
-            g.DrawString("圆角", _fontBadge, _brushDimText, x, ty);
+            g.DrawString(Lang.T("圆角", "Rad"), _fontBadge, _brushDimText, x, ty);
             x += Sc(34);
 
             int trackW = Sc(66);
@@ -2378,7 +2378,7 @@ namespace SnapShot
             g.DrawString(rv, _fontBadge, _brushText, x, ty);
             x += Sc(26);
 
-            g.DrawString("阴影", _fontBadge, _brushDimText, x, ty);
+            g.DrawString(Lang.T("阴影", "Shd"), _fontBadge, _brushDimText, x, ty);
             x += Sc(34);
 
             int swSz = Sc(14);
@@ -2490,13 +2490,13 @@ namespace SnapShot
 
                 // 底部三行清爽信息文字（对齐 QQNT：坐标 / 色值 / 按C复制色号）
                 Color c = GetPixelFast(pt.X, pt.Y);
-                string posTxt = string.Format("坐标: ({0}, {1})", pt.X, pt.Y);
-                string hexTxt = string.Format("色值: #{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
+                string posTxt = string.Format(Lang.T("坐标: ({0}, {1})", "Pos: ({0}, {1})"), pt.X, pt.Y);
+                string hexTxt = string.Format(Lang.T("色值: #{0:X2}{1:X2}{2:X2}", "Hex: #{0:X2}{1:X2}{2:X2}"), c.R, c.G, c.B);
                 int tx = ox + Sc(8);
                 int ty = oy + boxH + Sc(6);
                 g.DrawString(posTxt, _fontMagText, _brushText, tx, ty);
                 g.DrawString(hexTxt, _fontMagText, _brushText, tx, ty + Sc(17));
-                g.DrawString("按C复制色号", _fontMagText, _brushDimText, tx, ty + Sc(34));
+                g.DrawString(Lang.T("按C复制色号", "Press C to copy"), _fontMagText, _brushDimText, tx, ty + Sc(34));
 
                 g.Restore(clipSt);
                 g.DrawPath(_penMagBorder, cardPath);
@@ -2642,7 +2642,7 @@ namespace SnapShot
             string tipText = null;
             if (_hoverGrip)
             {
-                tipText = "拖动工具栏";
+                tipText = Lang.T("拖动工具栏", "Drag toolbar");
             }
             else if (!string.IsNullOrEmpty(_hoverBtnId))
             {
@@ -3289,7 +3289,7 @@ namespace SnapShot
             {
                 Color c = GetPixelFast(_mousePos.X, _mousePos.Y);
                 string hex = string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
-                try { Clipboard.SetText(hex); ShowToast("已复制色号 " + hex); }
+                try { Clipboard.SetText(hex); ShowToast(Lang.T("已复制色号 ", "Copied ") + hex); }
                 catch { }
                 return;
             }
@@ -3429,7 +3429,9 @@ namespace SnapShot
             if (!_shadowToggleRect.IsEmpty && Rectangle.Inflate(_shadowToggleRect, Sc(4), Sc(4)).Contains(pt))
             {
                 _enableShadow = !_enableShadow;
-                ShowToast(_enableShadow ? "已开启导出阴影" : "已关闭导出阴影");
+                ShowToast(_enableShadow
+                    ? Lang.T("已开启导出阴影", "Shadow enabled")
+                    : Lang.T("已关闭导出阴影", "Shadow disabled"));
                 FlushDirty(new Rectangle[] { ExpandRect(ComputeBadgeRect(_selRect), Sc(6)) });
                 return true;
             }
@@ -3840,7 +3842,7 @@ namespace SnapShot
             CommitTextBox();
             if (_selRect.Width < 40 || _selRect.Height < 60)
             {
-                ShowToast("选区太小，请框选更大区域再使用长截图");
+                ShowToast(Lang.T("选区太小，请框选更大区域再使用长截图", "Selection too small for long capture"));
                 return;
             }
             Rectangle screenRect = new Rectangle(
@@ -3867,9 +3869,10 @@ namespace SnapShot
             {
                 using (SaveFileDialog sfd = new SaveFileDialog())
                 {
-                    sfd.Title = "保存截图";
-                    sfd.Filter = "PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg|位图 (*.bmp)|*.bmp";
-                    sfd.FileName = "截图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                    sfd.Title = Lang.T("保存截图", "Save Screenshot");
+                    sfd.Filter = Lang.T("PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg|位图 (*.bmp)|*.bmp",
+                                        "PNG Image (*.png)|*.png|JPEG Image (*.jpg)|*.jpg|Bitmap (*.bmp)|*.bmp");
+                    sfd.FileName = Lang.T("截图_", "Screenshot_") + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
                     sfd.DefaultExt = "png";
                     if (sfd.ShowDialog(this) == DialogResult.OK)
                     {
@@ -3886,7 +3889,8 @@ namespace SnapShot
                         }
                         catch (Exception ex)
                         {
-                            MessageBox.Show("保存截图失败：\r\n" + ex.Message, "截图工具",
+                            MessageBox.Show(Lang.T("保存截图失败：\r\n", "Failed to save screenshot:\r\n") + ex.Message,
+                                Lang.T("截图工具", "Cool Snapshot"),
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     }

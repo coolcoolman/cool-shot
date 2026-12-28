@@ -21,7 +21,8 @@ cool-snapshot/
 ├── Program.cs                # DPI 初始化、单实例 Mutex、全局异常日志 (%AppData%\SnapShot\error.log)
 ├── TrayApplicationContext.cs # 系统托盘、全局热键消息窗、延迟截图、预热调度与窗体生命周期
 ├── NativeMethods.cs          # Win32 / GDI / DWM P/Invoke、ScreenRegionCapturer、剪贴板 DIB+PNG
-├── ConfigManager.cs          # %AppData%\SnapShot\config.ini 读写与注册表开机自启
+├── ConfigManager.cs          # %AppData%\SnapShot\config.ini 读写（热键/语言）与注册表开机自启
+├── Lang.cs                   # 零开销中英双语本地化 helper（Lang.T(zh, en)）
 ├── IconHelper.cs             # 嵌入资源加载 app.ico / logo.png 与圆角路径绘制
 ├── Annotation.cs             # 标注模型、共享字体缓存、点数组复用、哨兵文本测宽、马赛克生成
 ├── CaptureOverlayForm.cs     # 核心全屏遮罩、GDI 双底片、智能脏区合并、工具栏与零闪烁透明文本框

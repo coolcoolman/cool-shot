@@ -21,7 +21,8 @@ cool-snapshot/
 ├── Program.cs                # DPI setup, single-instance Mutex, crash logger (%AppData%\SnapShot\error.log)
 ├── TrayApplicationContext.cs # System tray, global hotkey window, delayed capture, warm-up & lifecycle
 ├── NativeMethods.cs          # Win32 / GDI / DWM P/Invoke, ScreenRegionCapturer, DIB+PNG clipboard
-├── ConfigManager.cs          # %AppData%\SnapShot\config.ini persistence & startup registry toggle
+├── ConfigManager.cs          # %AppData%\SnapShot\config.ini persistence (hotkey/language) & startup toggle
+├── Lang.cs                   # Zero-overhead bilingual helper (Lang.T(zh, en))
 ├── IconHelper.cs             # Embedded app.ico / logo.png loader & rounded-rect path helper
 ├── Annotation.cs             # Annotation items, font cache, PointF[] reuse, sentinel text measure, mosaic
 ├── CaptureOverlayForm.cs     # Main overlay, GDI DIB buffers, smart dirty merging, toolbar & transparent textbox

@@ -10,12 +10,14 @@ namespace SnapShot
         public uint Modifiers;
         public Keys Key;
         public bool AutoStart;
+        public string Language;
 
         public AppConfig()
         {
             Modifiers = NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT;
             Key = Keys.A;
             AutoStart = false;
+            Language = "zh";
         }
 
         public string GetHotkeyDisplayText()
@@ -74,6 +76,10 @@ namespace SnapShot
                             int ki;
                             if (int.TryParse(v, out ki)) cfg.Key = (Keys)ki;
                         }
+                        else if (k == "Language")
+                        {
+                            cfg.Language = (v.ToLowerInvariant().StartsWith("en")) ? "en" : "zh";
+                        }
                     }
                 }
             }
@@ -89,7 +95,10 @@ namespace SnapShot
             try
             {
                 string path = GetConfigPath();
-                string content = "Modifiers=" + cfg.Modifiers.ToString() + "\r\nKey=" + ((int)cfg.Key).ToString() + "\r\n";
+                string content = "Modifiers=" + cfg.Modifiers.ToString() +
+                                 "\r\nKey=" + ((int)cfg.Key).ToString() +
+                                 "\r\nLanguage=" + (string.IsNullOrEmpty(cfg.Language) ? "zh" : cfg.Language) +
+                                 "\r\n";
                 File.WriteAllText(path, content);
             }
             catch

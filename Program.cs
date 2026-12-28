@@ -43,8 +43,13 @@ namespace SnapShot
             _mutex = new Mutex(true, "Local\\SnapShotTool_SingleInstance_Mutex", out createdNew);
             if (!createdNew)
             {
-                MessageBox.Show("截图工具已在后台托盘运行。\r\n请查看任务栏右下角图标或直接使用快捷键。",
-                    "截图工具", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                AppConfig cfg = ConfigManager.Load();
+                Lang.Set(cfg.Language);
+                MessageBox.Show(
+                    Lang.T("截图工具已在后台托盘运行。\r\n请查看任务栏右下角图标或直接使用快捷键。",
+                           "Cool Snapshot is already running in the system tray.\r\nCheck the tray icon or use the hotkey."),
+                    Lang.T("截图工具", "Cool Snapshot"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 

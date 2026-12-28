@@ -49,8 +49,13 @@
   - 一键将截图钉在桌面最上层（`Ctrl+T` / `Ctrl+P`），支持拖动、滚轮缩放（上限 `4096px`）、`Ctrl+滚轮` 调透明度、右键复制/另存为、双击或 `Esc` 关闭。
 - **系统托盘常驻与全局热键**
   - 默认 `Ctrl + Alt + A`，支持自定义热键（冲突检测并弹窗引导改键）、延迟 3 秒截图、开机自启。
+- **内置中英双语界面**
+  - 托盘右键菜单 **语言 (Language)** 及设置窗右上角 **`中 | EN`** 胶囊按钮支持即时切换简体中文 / English，并自动持久化保存。
 
-## 快速开始
+## 下载与快速开始
+
+### 直接下载成品（推荐）
+前往 [GitHub Releases](https://github.com/coolcoolman/cool-snapshot/releases/latest) 下载 `CoolSnapshot.exe`（约 `300 KB`，免安装绿色单文件，双击即用）。
 
 ### 环境要求
 - Windows 10 / 11（64 位推荐）

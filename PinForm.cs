@@ -46,7 +46,7 @@ namespace SnapShot
             AutoScaleMode = AutoScaleMode.None;
             Cursor = Cursors.Default;
             BackColor = Color.White;
-            Text = "截图工具 - 贴图";
+            Text = Lang.T("截图工具 - 贴图", "Cool Snapshot - Pin");
             ResumeLayout(false);
 
             SetStyle(ControlStyles.AllPaintingInWmPaint |
@@ -90,21 +90,21 @@ namespace SnapShot
         {
             _menu = new ContextMenuStrip();
 
-            ToolStripMenuItem miCopy = new ToolStripMenuItem("复制图片 (Ctrl+C)");
+            ToolStripMenuItem miCopy = new ToolStripMenuItem(Lang.T("复制图片 (Ctrl+C)", "Copy Image (Ctrl+C)"));
             miCopy.Click += delegate { CopyPin(); };
             _menu.Items.Add(miCopy);
 
-            ToolStripMenuItem miSave = new ToolStripMenuItem("另存为... (Ctrl+S)");
+            ToolStripMenuItem miSave = new ToolStripMenuItem(Lang.T("另存为... (Ctrl+S)", "Save As... (Ctrl+S)"));
             miSave.Click += delegate { SavePin(); };
             _menu.Items.Add(miSave);
 
             _menu.Items.Add(new ToolStripSeparator());
 
-            ToolStripMenuItem miReset = new ToolStripMenuItem("还原原始大小 (100%)");
+            ToolStripMenuItem miReset = new ToolStripMenuItem(Lang.T("还原原始大小 (100%)", "Reset Size (100%)"));
             miReset.Click += delegate { ApplyScale(1.0f); };
             _menu.Items.Add(miReset);
 
-            ToolStripMenuItem miOpacity = new ToolStripMenuItem("不透明度");
+            ToolStripMenuItem miOpacity = new ToolStripMenuItem(Lang.T("不透明度", "Opacity"));
             int[] levels = new int[] { 100, 85, 70, 50, 30 };
             for (int i = 0; i < levels.Length; i++)
             {
@@ -113,13 +113,13 @@ namespace SnapShot
                 item.Click += delegate
                 {
                     Opacity = lv / 100.0;
-                    ShowBadge("透明度 " + lv.ToString() + "%");
+                    ShowBadge(Lang.T("透明度 ", "Opacity ") + lv.ToString() + "%");
                 };
                 miOpacity.DropDownItems.Add(item);
             }
             _menu.Items.Add(miOpacity);
 
-            _miTopMost = new ToolStripMenuItem("始终置顶");
+            _miTopMost = new ToolStripMenuItem(Lang.T("始终置顶", "Always on Top"));
             _miTopMost.Checked = true;
             _miTopMost.CheckOnClick = true;
             _miTopMost.CheckedChanged += delegate { TopMost = _miTopMost.Checked; };
@@ -127,7 +127,7 @@ namespace SnapShot
 
             _menu.Items.Add(new ToolStripSeparator());
 
-            ToolStripMenuItem miClose = new ToolStripMenuItem("关闭贴图 (Esc / 双击)");
+            ToolStripMenuItem miClose = new ToolStripMenuItem(Lang.T("关闭贴图 (Esc / 双击)", "Close Pin (Esc / Double-Click)"));
             miClose.Click += delegate { Close(); };
             _menu.Items.Add(miClose);
         }
@@ -172,7 +172,7 @@ namespace SnapShot
             try
             {
                 NativeMethods.CopyImageToClipboard(_image);
-                ShowBadge("已复制");
+                ShowBadge(Lang.T("已复制", "Copied"));
             }
             catch
             {
@@ -188,9 +188,10 @@ namespace SnapShot
             {
                 using (SaveFileDialog sfd = new SaveFileDialog())
                 {
-                    sfd.Title = "保存贴图";
-                    sfd.Filter = "PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg|位图 (*.bmp)|*.bmp";
-                    sfd.FileName = "截图贴图_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
+                    sfd.Title = Lang.T("保存贴图", "Save Pin");
+                    sfd.Filter = Lang.T("PNG 图片 (*.png)|*.png|JPEG 图片 (*.jpg)|*.jpg|位图 (*.bmp)|*.bmp",
+                                        "PNG Image (*.png)|*.png|JPEG Image (*.jpg)|*.jpg|Bitmap (*.bmp)|*.bmp");
+                    sfd.FileName = Lang.T("截图贴图_", "Pin_") + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
                     sfd.DefaultExt = "png";
                     if (sfd.ShowDialog(this) == DialogResult.OK)
                     {
@@ -201,11 +202,12 @@ namespace SnapShot
                         try
                         {
                             _image.Save(sfd.FileName, fmt);
-                            ShowBadge("已保存");
+                            ShowBadge(Lang.T("已保存", "Saved"));
                         }
                         catch (Exception ex)
                         {
-                            MessageBox.Show("保存贴图失败：\r\n" + ex.Message, "截图工具",
+                            MessageBox.Show(Lang.T("保存贴图失败：\r\n", "Failed to save pin:\r\n") + ex.Message,
+                                Lang.T("截图工具", "Cool Snapshot"),
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     }
@@ -287,7 +289,7 @@ namespace SnapShot
                 double delta = e.Delta > 0 ? 0.1 : -0.1;
                 double op = Math.Max(0.2, Math.Min(1.0, Opacity + delta));
                 Opacity = op;
-                ShowBadge("透明度 " + ((int)Math.Round(op * 100)).ToString() + "%");
+                ShowBadge(Lang.T("透明度 ", "Opacity ") + ((int)Math.Round(op * 100)).ToString() + "%");
             }
             else
             {
