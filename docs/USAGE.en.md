@@ -66,7 +66,15 @@ After entering capture mode (using the clean default arrow cursor):
 
 ---
 
-## 5. Export, Pinning & Long Capture
+## 5. Export, Pinning, Long Capture & Recording
+
+### Screen Recording (MP4 / GIF)
+1. After launching capture, click **`Record`** in the top floating mode bar.
+2. Choose your options on the bottom recording toolbar:
+   - **Format**: `MP4` (hardware-accelerated H.264 via Windows Media Foundation) or `GIF` (infinite-loop GIF89a with frame-diff bounding box optimization);
+   - **Quality**: `SD` (15fps MP4 / 10fps GIF), `HD` (24fps / 15fps), or `Ultra` (30fps / 20fps).
+3. Click the blue **`Record`** button to start. A `WDA_EXCLUDEFROMCAPTURE`-protected frame and draggable floating HUD appear with timer, **Pause/Resume**, **Cancel**, and **Stop**.
+4. Click **`Stop`** to finalize and choose where to save. *(Video-only in this zero-dependency build.)*
 
 ### Copy, Save & Cancel
 - **Finish & Copy**: click green `✓`, press `Enter` / `Ctrl+C`, or double-click inside the selection. Writes both **DIB and PNG** formats to the clipboard.

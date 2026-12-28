@@ -55,6 +55,7 @@ namespace SnapShot
 
         private CaptureOverlayForm _activeOverlay = null;
         private LongCaptureSession _activeLongSession = null;
+        private ScreenRecordSession _activeRecordSession = null;
         private readonly List<PinForm> _pinForms = new List<PinForm>();
         private Font _boldMenuFont;
         private bool _hotkeyRegistered = false;
@@ -299,6 +300,11 @@ namespace SnapShot
                 _activeLongSession.Close();
                 _activeLongSession = null;
             }
+            if (_activeRecordSession != null)
+            {
+                _activeRecordSession.Close();
+                _activeRecordSession = null;
+            }
             if (_activeOverlay != null && !_activeOverlay.IsDisposed)
             {
                 _activeOverlay.Activate();
@@ -319,6 +325,12 @@ namespace SnapShot
             List<Rectangle> winRects = NativeMethods.GetVisibleWindowRects(virtualBounds, excludes);
 
             _activeOverlay = new CaptureOverlayForm(virtualBounds, winRects);
+            _activeOverlay.SetInitialHideCurrentWindow(_config.HideCurrentWindow);
+            _activeOverlay.OnHideCurrentWindowChanged = delegate(bool hide)
+            {
+                _config.HideCurrentWindow = hide;
+                ConfigManager.Save(_config);
+            };
             _activeOverlay.OnPinRequested = delegate(Bitmap pinBmp, Point screenLoc)
             {
                 ShowPin(pinBmp, screenLoc);
@@ -332,11 +344,15 @@ namespace SnapShot
             {
                 StartLongSession(screenRect, firstFrame);
             };
+            _activeOverlay.OnRecordRequested = delegate(Rectangle screenRect, RecordFormat fmt, RecordQuality qual)
+            {
+                StartRecordSession(screenRect, fmt, qual);
+            };
             _activeOverlay.FormClosed += delegate
             {
                 _activeOverlay = null;
                 // 截图结束温和释放大尺寸临时页回系统缓存（保持热路径不丢）
-                if (_activeLongSession == null)
+                if (_activeLongSession == null && _activeRecordSession == null)
                 {
                     GC.Collect(1, GCCollectionMode.Optimized);
                     NativeMethods.TrimWorkingSet();
@@ -345,12 +361,39 @@ namespace SnapShot
             _activeOverlay.Show();
         }
 
+        private void StartRecordSession(Rectangle screenRect, RecordFormat fmt, RecordQuality qual)
+        {
+            if (_activeRecordSession != null)
+            {
+                _activeRecordSession.Close();
+                _activeRecordSession = null;
+            }
+            ScreenRecordSession session = new ScreenRecordSession(screenRect, fmt, qual);
+            session.OnCompleted = delegate(string savedPath, RecordFormat rFmt)
+            {
+                string ext = (rFmt == RecordFormat.Mp4) ? "MP4" : "GIF";
+                SafeShowBalloon(2500, Lang.T("录屏已保存", "Recording Saved"),
+                    ext + ": " + System.IO.Path.GetFileName(savedPath), ToolTipIcon.Info);
+            };
+            session.OnClosed = delegate
+            {
+                _activeRecordSession = null;
+            };
+            _activeRecordSession = session;
+            session.Start();
+        }
+
         private void StartLongSession(Rectangle screenRect, Bitmap firstFrame)
         {
             if (_activeLongSession != null)
             {
                 _activeLongSession.Close();
                 _activeLongSession = null;
+            }
+            if (_activeRecordSession != null)
+            {
+                _activeRecordSession.Close();
+                _activeRecordSession = null;
             }
             if (firstFrame == null || firstFrame.Width < 20 || firstFrame.Height < 40)
             {
@@ -414,6 +457,11 @@ namespace SnapShot
             {
                 _activeLongSession.Close();
                 _activeLongSession = null;
+            }
+            if (_activeRecordSession != null)
+            {
+                _activeRecordSession.Close();
+                _activeRecordSession = null;
             }
             CloseAllPins();
             NativeMethods.UnregisterHotKey(_hotkeyWindow.Handle, HOTKEY_ID);

@@ -27,6 +27,7 @@ cool-snapshot/
 ├── Annotation.cs             # Annotation items, font cache, PointF[] reuse, sentinel text measure, mosaic
 ├── CaptureOverlayForm.cs     # Main overlay, GDI DIB buffers, smart dirty merging, toolbar & transparent textbox
 ├── LongCaptureForm.cs        # 24bpp scrolling stitcher, incremental thumbnail, WDA-protected HUD & auto-scroll
+├── ScreenRecorder.cs         # Zero-dep Media Foundation H.264/MP4 & GIF89a/LZW recorder + HUD
 ├── PinForm.cs                # Always-on-top pin window (clamped zoom, opacity, safe closing)
 ├── HotkeySettingsForm.cs     # Dark DPI-aware keycap hotkey settings dialog
 ├── app.manifest              # Per-Monitor DPI v2 & Common Controls v6 manifest

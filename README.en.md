@@ -45,6 +45,9 @@
   - Compact `24bpp RGB` row buffer supports up to **`60,000 px`** height with `O(dy)` incremental thumbnail preview.
   - `WDA_EXCLUDEFROMCAPTURE` + outward border offset prevent blue borders from leaking into captured frames.
   - Dense per-row `SAD` refinement eliminates `±1px` odd/even parity drift (verified `120/120` frames, `21,954 px`, `diff = 0`).
+- **Screen Recording (MP4 / GIF, Zero Dependencies)**
+  - Top floating mode bar switches between **Shot / Record / Long / Hide window**; recording bar offers **MP4 (native Windows Media Foundation H.264)** and **GIF (GIF89a + LZW diff-rect compression)** with **SD / HD / Ultra** quality presets.
+  - Floating recording HUD with pulsing timer, **Pause/Resume**, **Cancel**, and **Stop & Save**, fully protected by `WDA_EXCLUDEFROMCAPTURE`. *(Video-only in this zero-dependency build.)*
 - **Always-on-Top Pin Windows**
   - Pin screenshots on screen (`Ctrl+T` / `Ctrl+P`) with drag, wheel zoom (clamped to `4096px`), `Ctrl+Wheel` opacity, context menu copy/save, double-click or `Esc` close.
 - **System Tray & Global Hotkey**

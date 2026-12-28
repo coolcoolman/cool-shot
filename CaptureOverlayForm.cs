@@ -32,7 +32,8 @@ namespace SnapShot
             MoveToolbar,
             MoveAnnotation,
             ResizeAnnotation,
-            MoveEditingText
+            MoveEditingText,
+            MoveTopBar
         }
 
         private class TransparentTextBox : TextBox
@@ -618,10 +619,47 @@ namespace SnapShot
         private string _toastMessage = "";
         private Timer _toastTimer;
 
+        // 顶部模式栏（截图 / 录屏 / 长截图 / 隐藏当前窗口）与录屏底部栏（对齐 QQNT 9.9.38）
+        private CaptureTabMode _captureTab = CaptureTabMode.Screenshot;
+        private bool _hideCurrentWindow = false;
+        private Rectangle _topBarRect = Rectangle.Empty;
+        private Rectangle _topGripRect = Rectangle.Empty;
+        private Rectangle _tabShotRect = Rectangle.Empty;
+        private Rectangle _tabRecRect = Rectangle.Empty;
+        private Rectangle _tabLongRect = Rectangle.Empty;
+        private Rectangle _hideWinRect = Rectangle.Empty;
+        private bool _topBarDragged = false;
+        private Point _topBarManualPos;
+        private Point _dragStartTopBarPos;
+        private string _hoverTopId = "";
+        private Rectangle _prevTopBarRect = Rectangle.Empty;
+
+        // 录屏工具栏状态
+        private RecordFormat _recordFormat = RecordFormat.Mp4;
+        private RecordQuality _recordQuality = RecordQuality.SD;
+        private Rectangle _recBarRect = Rectangle.Empty;
+        private Rectangle _recMp4Rect = Rectangle.Empty;
+        private Rectangle _recGifRect = Rectangle.Empty;
+        private Rectangle _recQualityRect = Rectangle.Empty;
+        private Rectangle _recSpeakerRect = Rectangle.Empty;
+        private Rectangle _recMicRect = Rectangle.Empty;
+        private Rectangle _recStartRect = Rectangle.Empty;
+        private Rectangle _recExitRect = Rectangle.Empty;
+        private string _hoverRecId = "";
+        private Rectangle _prevRecBarRect = Rectangle.Empty;
+        private ContextMenuStrip _qualityMenu;
+
         // 回调
         public Action<Bitmap, Point> OnPinRequested;
         public Action<Bitmap> OnCopied;
         public Action<Rectangle, Bitmap> OnLongCaptureRequested;
+        public Action<Rectangle, RecordFormat, RecordQuality> OnRecordRequested;
+        public Action<bool> OnHideCurrentWindowChanged;
+
+        public void SetInitialHideCurrentWindow(bool hide)
+        {
+            _hideCurrentWindow = hide;
+        }
 
         public CaptureOverlayForm(Rectangle virtualBounds, List<Rectangle> windowRects)
             : this(null, virtualBounds, windowRects)
@@ -691,6 +729,8 @@ namespace SnapShot
                 UpdateHoverWindow(_mousePos);
             }
 
+            LayoutTopModeBar();
+
             // 首帧完整渲染并同步 _prev* 状态，彻底消除呼出后首次鼠标移动重复全屏重绘！
             RenderRegionToBack(new Rectangle(0, 0, _vw, _vh));
             Rectangle initActive = GetCurrentActiveRect();
@@ -699,6 +739,8 @@ namespace SnapShot
             _prevBadgeRect = ComputeBadgeRect(initActive);
             _prevBadgeSize = initActive.Size;
             _prevBadgeExtended = false;
+            _prevTopBarRect = _topBarRect;
+            _prevRecBarRect = _recBarRect;
             _lastFlushMs = _frameClock.ElapsedMilliseconds;
         }
 
@@ -1340,8 +1382,120 @@ namespace SnapShot
             return changed;
         }
 
+        private void LayoutTopModeBar()
+        {
+            Rectangle mon = GetMonitorLocalRect(_selRect.IsEmpty ? new Rectangle(_mousePos.X, _mousePos.Y, 1, 1) : _selRect);
+            int h = Sc(40);
+            int gripW = Sc(18);
+            int padX = Sc(8);
+            int tabH = Sc(28);
+            int tabGap = Sc(4);
+            int sepW = Sc(15);
+
+            int wShot = (int)Math.Ceiling(_gBack.MeasureString(Lang.T("截图", "Shot"), _fontBadge).Width) + Sc(22);
+            int wRec = (int)Math.Ceiling(_gBack.MeasureString(Lang.T("录屏", "Record"), _fontBadge).Width) + Sc(22);
+            int wLong = (int)Math.Ceiling(_gBack.MeasureString(Lang.T("长截图", "Long"), _fontBadge).Width) + Sc(22);
+            string hideTxt = Lang.T("隐藏当前窗口", "Hide window");
+            int wHide = Sc(22) + (int)Math.Ceiling(_gBack.MeasureString(hideTxt, _fontBadge).Width) + Sc(6);
+
+            int totalW = padX + gripW + Sc(4) + wShot + tabGap + wRec + tabGap + wLong + sepW + wHide + padX;
+            int x, y;
+            if (_topBarDragged)
+            {
+                x = _topBarManualPos.X;
+                y = _topBarManualPos.Y;
+                if (x < mon.Left + Sc(8)) x = mon.Left + Sc(8);
+                if (x + totalW > mon.Right - Sc(8)) x = mon.Right - totalW - Sc(8);
+                if (y < mon.Top + Sc(8)) y = mon.Top + Sc(8);
+                if (y + h > mon.Bottom - Sc(8)) y = mon.Bottom - h - Sc(8);
+            }
+            else
+            {
+                x = mon.Left + (mon.Width - totalW) / 2;
+                y = mon.Top + Sc(16);
+            }
+
+            _topBarRect = new Rectangle(x, y, totalW, h);
+            _topGripRect = new Rectangle(x + Sc(4), y + Sc(5), gripW, h - Sc(10));
+            int cx = x + padX + gripW + Sc(4);
+            int ty = y + (h - tabH) / 2;
+            _tabShotRect = new Rectangle(cx, ty, wShot, tabH); cx += wShot + tabGap;
+            _tabRecRect = new Rectangle(cx, ty, wRec, tabH); cx += wRec + tabGap;
+            _tabLongRect = new Rectangle(cx, ty, wLong, tabH); cx += wLong + sepW;
+            _hideWinRect = new Rectangle(cx, ty, wHide, tabH);
+        }
+
+        private void LayoutRecordBar()
+        {
+            if (_captureTab != CaptureTabMode.Record || _mode != InteractionMode.Selected || _selRect.Width < 4 || _selRect.Height < 4)
+            {
+                _recBarRect = Rectangle.Empty;
+                return;
+            }
+            Rectangle screenLocal = GetMonitorLocalRect(_selRect);
+            int margin = Sc(10);
+            int gapY = Sc(8);
+            int h = Sc(42);
+            int padX = Sc(12);
+
+            string fmtLabel = Lang.T("选择格式", "Format");
+            int wFmtLbl = (int)Math.Ceiling(_gBack.MeasureString(fmtLabel, _fontBadge).Width) + Sc(8);
+            int wMp4 = Sc(22) + (int)Math.Ceiling(_gBack.MeasureString("MP4", _fontBadge).Width) + Sc(8);
+            int wGif = Sc(22) + (int)Math.Ceiling(_gBack.MeasureString("GIF", _fontBadge).Width) + Sc(6);
+            int sepW = Sc(16);
+            string qTxt = GetRecordQualityLabel(_recordQuality);
+            int wQual = (int)Math.Ceiling(_gBack.MeasureString(qTxt, _fontBadge).Width) + Sc(24);
+            int wIconDrop = Sc(34);
+            int btnH = Sc(28);
+            string startTxt = Lang.T("开始录制", "Record");
+            string exitTxt = Lang.T("退出录制", "Exit");
+            int wStart = (int)Math.Ceiling(_gBack.MeasureString(startTxt, _fontBadge).Width) + Sc(26);
+            int wExit = (int)Math.Ceiling(_gBack.MeasureString(exitTxt, _fontBadge).Width) + Sc(24);
+
+            int totalW = padX + wFmtLbl + wMp4 + wGif + sepW + wQual + Sc(8) + wIconDrop + Sc(4) + wIconDrop + Sc(10) + wStart + Sc(8) + wExit + padX;
+            int x = _selRect.Right - totalW;
+            if (x < screenLocal.Left + margin) x = screenLocal.Left + margin;
+            if (x + totalW > screenLocal.Right - margin) x = screenLocal.Right - totalW - margin;
+
+            int belowSpace = screenLocal.Bottom - margin - (_selRect.Bottom + gapY);
+            int aboveSpace = (_selRect.Top - gapY) - (screenLocal.Top + margin);
+            int y;
+            if (belowSpace >= h) y = _selRect.Bottom + gapY;
+            else if (aboveSpace >= h) y = _selRect.Top - h - gapY;
+            else y = Math.Min(_selRect.Bottom, screenLocal.Bottom) - Sc(14) - h;
+
+            _recBarRect = new Rectangle(x, y, totalW, h);
+            int cy = y + (h - btnH) / 2;
+            int cx = x + padX + wFmtLbl;
+            _recMp4Rect = new Rectangle(cx, cy, wMp4, btnH); cx += wMp4;
+            _recGifRect = new Rectangle(cx, cy, wGif, btnH); cx += wGif + sepW;
+            _recQualityRect = new Rectangle(cx, cy, wQual, btnH); cx += wQual + Sc(8);
+            _recSpeakerRect = new Rectangle(cx, cy, wIconDrop, btnH); cx += wIconDrop + Sc(4);
+            _recMicRect = new Rectangle(cx, cy, wIconDrop, btnH); cx += wIconDrop + Sc(10);
+            _recStartRect = new Rectangle(cx, cy, wStart, btnH); cx += wStart + Sc(8);
+            _recExitRect = new Rectangle(cx, cy, wExit, btnH);
+        }
+
+        private string GetRecordQualityLabel(RecordQuality q)
+        {
+            if (q == RecordQuality.HD) return Lang.T("高清", "HD");
+            if (q == RecordQuality.Ultra) return Lang.T("原画", "Ultra");
+            return Lang.T("标清", "SD");
+        }
+
         private void LayoutToolbars()
         {
+            LayoutTopModeBar();
+            if (_captureTab == CaptureTabMode.Record)
+            {
+                _toolbarRect = Rectangle.Empty;
+                _propBarRect = Rectangle.Empty;
+                _gripRect = Rectangle.Empty;
+                LayoutRecordBar();
+                return;
+            }
+            _recBarRect = Rectangle.Empty;
+
             if (_mode != InteractionMode.Selected || _selRect.Width < 4 || _selRect.Height < 4)
             {
                 _toolbarRect = Rectangle.Empty;
@@ -1507,7 +1661,8 @@ namespace SnapShot
 
         private bool ShouldShowHandles()
         {
-            // 完全对齐 QQNT：激活标注工具或已有标注时隐藏 8 个白圆点
+            // 完全对齐 QQNT：激活标注工具或已有标注时隐藏 8 个白圆点（录屏模式保留 8 点方便微调录制区）
+            if (_captureTab == CaptureTabMode.Record) return _mode == InteractionMode.Selected;
             return _mode == InteractionMode.Selected && _activeTool == DrawTool.None && _annotations.Count == 0;
         }
 
@@ -1563,6 +1718,8 @@ namespace SnapShot
 
         private bool IsInUiBar(Point pt)
         {
+            if (!_topBarRect.IsEmpty && _topBarRect.Contains(pt)) return true;
+            if (!_recBarRect.IsEmpty && _recBarRect.Contains(pt)) return true;
             if (!_toolbarRect.IsEmpty && _toolbarRect.Contains(pt)) return true;
             if (!_propBarRect.IsEmpty && _propBarRect.Contains(pt)) return true;
             if (_mode == InteractionMode.Selected && ComputeBadgeRect(_selRect).Contains(pt)) return true;
@@ -1634,13 +1791,14 @@ namespace SnapShot
             Rectangle badgeR = new Rectangle(bx, by, bw, bh);
 
             // 若工具栏翻转到了选区上方（如框选右下角折叠托盘/任务栏附近），避让开工具栏和属性栏，绝不重叠遮挡取消按钮！
-            if (_mode == InteractionMode.Selected && !_toolbarRect.IsEmpty)
+            Rectangle obsBar = !_toolbarRect.IsEmpty ? _toolbarRect : _recBarRect;
+            if (_mode == InteractionMode.Selected && !obsBar.IsEmpty)
             {
-                bool hitBar = badgeR.IntersectsWith(_toolbarRect) ||
+                bool hitBar = badgeR.IntersectsWith(obsBar) ||
                               (!_propBarRect.IsEmpty && badgeR.IntersectsWith(_propBarRect));
                 if (hitBar)
                 {
-                    int topObstacle = _toolbarRect.Top;
+                    int topObstacle = obsBar.Top;
                     if (!_propBarRect.IsEmpty && _propPlacedAbove && _propBarRect.Top < topObstacle)
                     {
                         topObstacle = _propBarRect.Top;
@@ -2014,6 +2172,16 @@ namespace SnapShot
                 AddRect(dirtyList, ExpandRect(_prevToolbarRect, shadowPad));
                 AddRect(dirtyList, ExpandRect(_toolbarRect, shadowPad));
             }
+            if (_topBarRect != _prevTopBarRect)
+            {
+                AddRect(dirtyList, ExpandRect(_prevTopBarRect, shadowPad));
+                AddRect(dirtyList, ExpandRect(_topBarRect, shadowPad));
+            }
+            if (_recBarRect != _prevRecBarRect)
+            {
+                AddRect(dirtyList, ExpandRect(_prevRecBarRect, shadowPad));
+                AddRect(dirtyList, ExpandRect(_recBarRect, shadowPad));
+            }
             if (_propBarRect != _prevPropBarRect)
             {
                 AddRect(dirtyList, ExpandRect(_prevPropBarRect, shadowPad));
@@ -2055,6 +2223,8 @@ namespace SnapShot
             _prevBadgeSize = activeRect.Size;
             _prevBadgeExtended = currBadgeExtended;
             _prevToolbarRect = _toolbarRect;
+            _prevTopBarRect = _topBarRect;
+            _prevRecBarRect = _recBarRect;
             _prevPropBarRect = _propBarRect;
             _prevTipRect = currTipRect;
             _prevToastRect = currToastRect;
@@ -2309,7 +2479,7 @@ namespace SnapShot
                 DrawMagnifier(_gBack, _mousePos, magR);
             }
 
-            // 7. 深色主悬浮工具栏与二级属性栏
+            // 7. 深色主悬浮工具栏与二级属性栏 / 录屏底部栏
             if (_mode == InteractionMode.Selected && !_toolbarRect.IsEmpty)
             {
                 if (clip.IntersectsWith(ExpandRect(_toolbarRect, Sc(10))))
@@ -2325,6 +2495,14 @@ namespace SnapShot
                 {
                     DrawCustomTooltip(_gBack, tipR);
                 }
+            }
+            if (!_recBarRect.IsEmpty && clip.IntersectsWith(ExpandRect(_recBarRect, Sc(10))))
+            {
+                DrawRecordBar(_gBack);
+            }
+            if (!_topBarRect.IsEmpty && clip.IntersectsWith(ExpandRect(_topBarRect, Sc(10))))
+            {
+                DrawTopModeBar(_gBack);
             }
 
             // 8. 轻提示
@@ -2842,9 +3020,11 @@ namespace SnapShot
             if (e.Button == MouseButtons.Right) { HandleRightClick(); return; }
             if (e.Button != MouseButtons.Left) return;
 
+            if (TryClickTopModeBar(e.Location)) return;
             if (_mode == InteractionMode.Selected)
             {
                 // 操作栏与属性栏优先级永远高于尺寸徽章，杜绝极端位置重叠时吞掉取消/完成点击
+                if (TryClickRecordBar(e.Location)) return;
                 if (TryClickToolbar(e.Location)) return;
                 if (TryClickPropBar(e.Location)) return;
                 if (TryClickBadge(e.Location)) return;
@@ -2975,15 +3155,23 @@ namespace SnapShot
 
             if (!_isMouseDown)
             {
+                bool topChanged = UpdateTopAndRecHover(e.Location);
                 if (_mode == InteractionMode.Selecting)
                 {
+                    if (!_topBarRect.IsEmpty && _topBarRect.Contains(e.Location))
+                    {
+                        Cursor = _topGripRect.Contains(e.Location) ? Cursors.Default : Cursors.Hand;
+                        if (topChanged) FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)) });
+                        return;
+                    }
                     UpdateHoverWindow(e.Location);
                     Cursor = Cursors.Default;
-                    RequestFlushThrottled();
+                    if (topChanged) FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)) });
+                    else RequestFlushThrottled();
                     return;
                 }
 
-                bool hoverChanged = UpdateHoverState(e.Location);
+                bool hoverChanged = UpdateHoverState(e.Location) || topChanged;
                 _hoverEditingBorder = IsOnEditingTextBorder(e.Location);
                 int hoverAnnHandle = (_selectedAnnIndex >= 0) ? HitTestSelectedAnnHandle(e.Location) : -1;
                 if (_hoverGrip) Cursor = Cursors.Default;
@@ -3005,6 +3193,8 @@ namespace SnapShot
                 if (hoverChanged)
                 {
                     FlushDirty(new Rectangle[] {
+                        ExpandRect(_topBarRect, Sc(10)),
+                        ExpandRect(_recBarRect, Sc(10)),
                         ExpandRect(_toolbarRect, Sc(10)),
                         ExpandRect(_propBarRect, Sc(10)),
                         ExpandRect(ComputeBadgeRect(_selRect), Sc(6))
@@ -3025,6 +3215,13 @@ namespace SnapShot
 
                 case DragHandle.WidthSlider:
                     UpdateWidthFromX(e.Location.X);
+                    return;
+
+                case DragHandle.MoveTopBar:
+                    _topBarDragged = true;
+                    _topBarManualPos = new Point(_dragStartTopBarPos.X + dx, _dragStartTopBarPos.Y + dy);
+                    LayoutTopModeBar();
+                    FlushDirty(new Rectangle[0]);
                     return;
 
                 case DragHandle.MoveToolbar:
@@ -3180,6 +3377,15 @@ namespace SnapShot
                 }
                 _toolbarDragged = false;
                 LayoutToolbars();
+                if (_captureTab == CaptureTabMode.LongCapture && _mode == InteractionMode.Selected && _selRect.Width >= 40 && _selRect.Height >= 60)
+                {
+                    StartLongCapture();
+                    return;
+                }
+            }
+            else if (_dragHandle == DragHandle.MoveTopBar)
+            {
+                _topBarManualPos = _topBarRect.Location;
             }
             else if (_dragHandle == DragHandle.MoveToolbar)
             {
@@ -3837,6 +4043,421 @@ namespace SnapShot
             else bmp.Dispose();
         }
 
+        private bool UpdateTopAndRecHover(Point pt)
+        {
+            string prevTop = _hoverTopId;
+            if (!_topBarRect.IsEmpty && _topBarRect.Contains(pt))
+            {
+                if (_topGripRect.Contains(pt)) _hoverTopId = "grip";
+                else if (_tabShotRect.Contains(pt)) _hoverTopId = "shot";
+                else if (_tabRecRect.Contains(pt)) _hoverTopId = "rec";
+                else if (_tabLongRect.Contains(pt)) _hoverTopId = "long";
+                else if (_hideWinRect.Contains(pt)) _hoverTopId = "hide";
+                else _hoverTopId = "";
+            }
+            else
+            {
+                _hoverTopId = "";
+            }
+
+            string prevRec = _hoverRecId;
+            if (!_recBarRect.IsEmpty && _recBarRect.Contains(pt))
+            {
+                if (_recMp4Rect.Contains(pt)) _hoverRecId = "mp4";
+                else if (_recGifRect.Contains(pt)) _hoverRecId = "gif";
+                else if (_recQualityRect.Contains(pt)) _hoverRecId = "quality";
+                else if (_recSpeakerRect.Contains(pt)) _hoverRecId = "speaker";
+                else if (_recMicRect.Contains(pt)) _hoverRecId = "mic";
+                else if (_recStartRect.Contains(pt)) _hoverRecId = "start";
+                else if (_recExitRect.Contains(pt)) _hoverRecId = "exit";
+                else _hoverRecId = "";
+            }
+            else
+            {
+                _hoverRecId = "";
+            }
+            return (prevTop != _hoverTopId) || (prevRec != _hoverRecId);
+        }
+
+        private bool TryClickTopModeBar(Point pt)
+        {
+            if (_topBarRect.IsEmpty || !_topBarRect.Contains(pt)) return false;
+
+            if (_topGripRect.Contains(pt))
+            {
+                _isMouseDown = true;
+                _dragHandle = DragHandle.MoveTopBar;
+                _dragStart = pt;
+                _dragStartTopBarPos = _topBarRect.Location;
+                Cursor = Cursors.Default;
+                return true;
+            }
+            if (_tabShotRect.Contains(pt))
+            {
+                _captureTab = CaptureTabMode.Screenshot;
+                LayoutToolbars();
+                FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)), ExpandRect(_recBarRect, Sc(10)), ExpandRect(_toolbarRect, Sc(10)), ExpandRect(_selRect, Sc(12)) });
+                return true;
+            }
+            if (_tabRecRect.Contains(pt))
+            {
+                CommitTextBox();
+                _activeTool = DrawTool.None;
+                _selectedAnnIndex = -1;
+                _captureTab = CaptureTabMode.Record;
+                LayoutToolbars();
+                FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)), ExpandRect(_recBarRect, Sc(10)), ExpandRect(_toolbarRect, Sc(10)), ExpandRect(_selRect, Sc(12)) });
+                return true;
+            }
+            if (_tabLongRect.Contains(pt))
+            {
+                CommitTextBox();
+                _activeTool = DrawTool.None;
+                _selectedAnnIndex = -1;
+                if (_mode == InteractionMode.Selected && _selRect.Width >= 40 && _selRect.Height >= 60)
+                {
+                    StartLongCapture();
+                    return true;
+                }
+                _captureTab = CaptureTabMode.LongCapture;
+                LayoutToolbars();
+                ShowToast(Lang.T("请框选或点击需要滚动截长图的区域", "Select a scrollable area for long capture"));
+                FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)), ExpandRect(_recBarRect, Sc(10)), ExpandRect(_toolbarRect, Sc(10)) });
+                return true;
+            }
+            if (_hideWinRect.Contains(pt))
+            {
+                _hideCurrentWindow = !_hideCurrentWindow;
+                if (OnHideCurrentWindowChanged != null) OnHideCurrentWindowChanged(_hideCurrentWindow);
+                FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)) });
+                return true;
+            }
+            return true;
+        }
+
+        private bool TryClickRecordBar(Point pt)
+        {
+            if (_recBarRect.IsEmpty || !_recBarRect.Contains(pt)) return false;
+
+            if (_recMp4Rect.Contains(pt))
+            {
+                _recordFormat = RecordFormat.Mp4;
+                LayoutRecordBar();
+                FlushDirty(new Rectangle[] { ExpandRect(_recBarRect, Sc(10)) });
+                return true;
+            }
+            if (_recGifRect.Contains(pt))
+            {
+                _recordFormat = RecordFormat.Gif;
+                LayoutRecordBar();
+                FlushDirty(new Rectangle[] { ExpandRect(_recBarRect, Sc(10)) });
+                return true;
+            }
+            if (_recQualityRect.Contains(pt))
+            {
+                ShowQualityMenu();
+                return true;
+            }
+            if (_recSpeakerRect.Contains(pt) || _recMicRect.Contains(pt))
+            {
+                ShowToast(Lang.T("当前零依赖版仅录制视频画面（无音轨）", "Video-only in this zero-dependency build"));
+                return true;
+            }
+            if (_recStartRect.Contains(pt))
+            {
+                StartRecordingFromOverlay();
+                return true;
+            }
+            if (_recExitRect.Contains(pt))
+            {
+                _captureTab = CaptureTabMode.Screenshot;
+                LayoutToolbars();
+                FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)), ExpandRect(_recBarRect, Sc(10)), ExpandRect(_toolbarRect, Sc(10)), ExpandRect(_selRect, Sc(12)) });
+                return true;
+            }
+            return true;
+        }
+
+        private void ShowQualityMenu()
+        {
+            if (_qualityMenu != null) { _qualityMenu.Dispose(); _qualityMenu = null; }
+            _qualityMenu = new ContextMenuStrip();
+            _qualityMenu.BackColor = Color.FromArgb(38, 39, 43);
+            _qualityMenu.ForeColor = Color.White;
+            _qualityMenu.ShowImageMargin = true;
+            RecordQuality[] qs = new RecordQuality[] { RecordQuality.SD, RecordQuality.HD, RecordQuality.Ultra };
+            for (int i = 0; i < qs.Length; i++)
+            {
+                RecordQuality q = qs[i];
+                string extra = (_recordFormat == RecordFormat.Mp4)
+                    ? (q == RecordQuality.SD ? " (15fps)" : (q == RecordQuality.HD ? " (24fps)" : " (30fps)"))
+                    : (q == RecordQuality.SD ? " (10fps)" : (q == RecordQuality.HD ? " (15fps)" : " (20fps)"));
+                ToolStripMenuItem mi = new ToolStripMenuItem(GetRecordQualityLabel(q) + extra);
+                mi.ForeColor = Color.White;
+                mi.BackColor = Color.FromArgb(38, 39, 43);
+                mi.Checked = (_recordQuality == q);
+                mi.Click += delegate
+                {
+                    _recordQuality = q;
+                    LayoutRecordBar();
+                    FlushDirty(new Rectangle[] { ExpandRect(_recBarRect, Sc(10)) });
+                };
+                _qualityMenu.Items.Add(mi);
+            }
+            Point screenPt = new Point(_virtualBounds.X + _recQualityRect.Left, _virtualBounds.Y + _recQualityRect.Bottom + Sc(2));
+            _qualityMenu.Show(screenPt);
+        }
+
+        private void StartRecordingFromOverlay()
+        {
+            CommitTextBox();
+            if (_selRect.Width < 32 || _selRect.Height < 32)
+            {
+                ShowToast(Lang.T("录制区域太小，请框选更大范围", "Recording area too small"));
+                return;
+            }
+            Rectangle screenRect = new Rectangle(
+                _virtualBounds.X + _selRect.X,
+                _virtualBounds.Y + _selRect.Y,
+                _selRect.Width,
+                _selRect.Height);
+            RecordFormat fmt = _recordFormat;
+            RecordQuality qual = _recordQuality;
+            Close();
+            if (OnRecordRequested != null) OnRecordRequested(screenRect, fmt, qual);
+        }
+
+        private void DrawTopModeBar(Graphics g)
+        {
+            using (GraphicsPath gp = IconHelper.RoundedRect(_topBarRect, Sc(10)))
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(242, 26, 27, 30)))
+            {
+                g.FillPath(bg, gp);
+                g.DrawPath(_penPanelBorder, gp);
+            }
+
+            // 左侧可拖动 6 点抓手 ⋮⋮
+            float gx1 = _topGripRect.X + Sc(5);
+            float gx2 = _topGripRect.X + Sc(10);
+            float gy = _topGripRect.Y + (_topGripRect.Height - Sc(13)) / 2f;
+            float dotD = Math.Max(2.2f, 2.2f * _s);
+            using (SolidBrush gb = new SolidBrush(_hoverTopId == "grip" ? Color.White : Color.FromArgb(140, 144, 152)))
+            {
+                for (int r = 0; r < 3; r++)
+                {
+                    float dy = gy + r * Sc(5.5f);
+                    g.FillEllipse(gb, gx1, dy, dotD, dotD);
+                    g.FillEllipse(gb, gx2, dy, dotD, dotD);
+                }
+            }
+
+            DrawTopTab(g, _tabShotRect, Lang.T("截图", "Shot"), _captureTab == CaptureTabMode.Screenshot, _hoverTopId == "shot");
+            DrawTopTab(g, _tabRecRect, Lang.T("录屏", "Record"), _captureTab == CaptureTabMode.Record, _hoverTopId == "rec");
+            DrawTopTab(g, _tabLongRect, Lang.T("长截图", "Long"), _captureTab == CaptureTabMode.LongCapture, _hoverTopId == "long");
+
+            // 分隔线
+            int sepX = _tabLongRect.Right + Sc(7);
+            g.FillRectangle(_brushSep, sepX, _topBarRect.Y + Sc(11), Math.Max(1, Sc(1)), _topBarRect.Height - Sc(22));
+
+            // 隐藏当前窗口 蓝底圆圈对勾复选框
+            float cbD = Sc(16);
+            float cbX = _hideWinRect.X + Sc(2);
+            float cbY = _hideWinRect.Y + (_hideWinRect.Height - cbD) / 2f;
+            if (_hideCurrentWindow)
+            {
+                using (SolidBrush cb = new SolidBrush(Color.FromArgb(0, 120, 255)))
+                {
+                    g.FillEllipse(cb, cbX, cbY, cbD, cbD);
+                }
+                using (Pen cp = new Pen(Color.FromArgb(20, 22, 26), Math.Max(1.8f, 1.8f * _s)))
+                {
+                    cp.StartCap = LineCap.Round; cp.EndCap = LineCap.Round; cp.LineJoin = LineJoin.Round;
+                    g.DrawLines(cp, new PointF[]
+                    {
+                        new PointF(cbX + cbD * 0.27f, cbY + cbD * 0.52f),
+                        new PointF(cbX + cbD * 0.44f, cbY + cbD * 0.70f),
+                        new PointF(cbX + cbD * 0.75f, cbY + cbD * 0.34f)
+                    });
+                }
+            }
+            else
+            {
+                using (Pen rp = new Pen(_hoverTopId == "hide" ? Color.White : Color.FromArgb(160, 165, 175), Math.Max(1.4f, 1.4f * _s)))
+                {
+                    g.DrawEllipse(rp, cbX + 1f, cbY + 1f, cbD - 2f, cbD - 2f);
+                }
+            }
+            string hideTxt = Lang.T("隐藏当前窗口", "Hide window");
+            SizeF hsz = g.MeasureString(hideTxt, _fontBadge);
+            g.DrawString(hideTxt, _fontBadge, _brushText, cbX + cbD + Sc(6), _hideWinRect.Y + (_hideWinRect.Height - hsz.Height) / 2f + 0.5f);
+        }
+
+        private void DrawTopTab(Graphics g, Rectangle r, string text, bool active, bool hover)
+        {
+            if (active || hover)
+            {
+                Color bg = active ? Color.FromArgb(58, 60, 66) : HoverBtnBgColor;
+                using (GraphicsPath tp = IconHelper.RoundedRect(r, Sc(7)))
+                using (SolidBrush tb = new SolidBrush(bg))
+                {
+                    g.FillPath(tb, tp);
+                }
+            }
+            using (Font f = new Font("Microsoft YaHei UI", 11.5f * _s, active ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel))
+            {
+                SizeF sz = g.MeasureString(text, f);
+                g.DrawString(text, f, active ? _brushWhite : _brushText,
+                    r.X + (r.Width - sz.Width) / 2f,
+                    r.Y + (r.Height - sz.Height) / 2f + 0.5f);
+            }
+        }
+
+        private void DrawRecordBar(Graphics g)
+        {
+            using (GraphicsPath gp = IconHelper.RoundedRect(_recBarRect, Sc(10)))
+            using (SolidBrush bg = new SolidBrush(Color.FromArgb(245, 30, 31, 35)))
+            {
+                g.FillPath(bg, gp);
+                g.DrawPath(_penPanelBorder, gp);
+            }
+
+            string fmtLabel = Lang.T("选择格式", "Format");
+            SizeF flsz = g.MeasureString(fmtLabel, _fontBadge);
+            g.DrawString(fmtLabel, _fontBadge, _brushText,
+                _recBarRect.X + Sc(12),
+                _recBarRect.Y + (_recBarRect.Height - flsz.Height) / 2f + 0.5f);
+
+            DrawRecordRadio(g, _recMp4Rect, "MP4", _recordFormat == RecordFormat.Mp4, _hoverRecId == "mp4");
+            DrawRecordRadio(g, _recGifRect, "GIF", _recordFormat == RecordFormat.Gif, _hoverRecId == "gif");
+
+            // 分隔线
+            int sepX = _recGifRect.Right + Sc(7);
+            g.FillRectangle(_brushSep, sepX, _recBarRect.Y + Sc(12), Math.Max(1, Sc(1)), _recBarRect.Height - Sc(24));
+
+            // 清晰度下拉按钮
+            if (_hoverRecId == "quality")
+            {
+                using (GraphicsPath qp = IconHelper.RoundedRect(_recQualityRect, Sc(6)))
+                {
+                    g.FillPath(_brushHoverBg, qp);
+                }
+            }
+            string qTxt = GetRecordQualityLabel(_recordQuality);
+            SizeF qsz = g.MeasureString(qTxt, _fontBadge);
+            g.DrawString(qTxt, _fontBadge, _brushText, _recQualityRect.X + Sc(6), _recQualityRect.Y + (_recQualityRect.Height - qsz.Height) / 2f + 0.5f);
+            DrawChevronDown(g, _recQualityRect.Right - Sc(10), _recQualityRect.Y + _recQualityRect.Height / 2f);
+
+            // 扬声器 & 麦克风（带静音斜线，诚实提示当前为纯视频录制）
+            DrawAudioDropdownIcon(g, _recSpeakerRect, true, _hoverRecId == "speaker");
+            DrawAudioDropdownIcon(g, _recMicRect, false, _hoverRecId == "mic");
+
+            // 开始录制蓝底胶囊
+            Color startBg = (_hoverRecId == "start") ? Color.FromArgb(24, 138, 255) : Color.FromArgb(0, 120, 255);
+            using (GraphicsPath sp = IconHelper.RoundedRect(_recStartRect, Sc(14)))
+            using (SolidBrush sb = new SolidBrush(startBg))
+            {
+                g.FillPath(sb, sp);
+            }
+            string startTxt = Lang.T("开始录制", "Record");
+            SizeF ssz = g.MeasureString(startTxt, _fontBadge);
+            g.DrawString(startTxt, _fontBadge, _brushWhite,
+                _recStartRect.X + (_recStartRect.Width - ssz.Width) / 2f,
+                _recStartRect.Y + (_recStartRect.Height - ssz.Height) / 2f + 0.5f);
+
+            // 退出录制描边胶囊
+            using (GraphicsPath ep = IconHelper.RoundedRect(_recExitRect, Sc(14)))
+            using (SolidBrush eb = new SolidBrush(_hoverRecId == "exit" ? Color.FromArgb(52, 54, 60) : Color.FromArgb(34, 35, 40)))
+            using (Pen epen = new Pen(Color.FromArgb(95, 255, 255, 255), 1f))
+            {
+                g.FillPath(eb, ep);
+                g.DrawPath(epen, ep);
+            }
+            string exitTxt = Lang.T("退出录制", "Exit");
+            SizeF esz = g.MeasureString(exitTxt, _fontBadge);
+            g.DrawString(exitTxt, _fontBadge, _brushText,
+                _recExitRect.X + (_recExitRect.Width - esz.Width) / 2f,
+                _recExitRect.Y + (_recExitRect.Height - esz.Height) / 2f + 0.5f);
+        }
+
+        private void DrawRecordRadio(Graphics g, Rectangle r, string label, bool selected, bool hover)
+        {
+            float d = Sc(15);
+            float rx = r.X + Sc(2);
+            float ry = r.Y + (r.Height - d) / 2f;
+            if (selected)
+            {
+                using (SolidBrush outer = new SolidBrush(Color.FromArgb(0, 120, 255)))
+                {
+                    g.FillEllipse(outer, rx, ry, d, d);
+                }
+                float inner = d * 0.44f;
+                g.FillEllipse(_brushWhite, rx + (d - inner) / 2f, ry + (d - inner) / 2f, inner, inner);
+            }
+            else
+            {
+                using (SolidBrush fill = new SolidBrush(hover ? Color.White : Color.FromArgb(232, 234, 238)))
+                {
+                    g.FillEllipse(fill, rx, ry, d, d);
+                }
+            }
+            SizeF sz = g.MeasureString(label, _fontBadge);
+            g.DrawString(label, _fontBadge, _brushText, rx + d + Sc(5), r.Y + (r.Height - sz.Height) / 2f + 0.5f);
+        }
+
+        private void DrawChevronDown(Graphics g, float cx, float cy)
+        {
+            float u = Sc(3.5f);
+            using (Pen p = new Pen(Color.FromArgb(180, 184, 192), Math.Max(1.3f, 1.3f * _s)))
+            {
+                p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+                g.DrawLines(p, new PointF[]
+                {
+                    new PointF(cx - u, cy - u * 0.45f),
+                    new PointF(cx, cy + u * 0.55f),
+                    new PointF(cx + u, cy - u * 0.45f)
+                });
+            }
+        }
+
+        private void DrawAudioDropdownIcon(Graphics g, Rectangle r, bool isSpeaker, bool hover)
+        {
+            if (hover)
+            {
+                using (GraphicsPath hp = IconHelper.RoundedRect(r, Sc(6)))
+                {
+                    g.FillPath(_brushHoverBg, hp);
+                }
+            }
+            float cx = r.X + Sc(11);
+            float cy = r.Y + r.Height / 2f;
+            Color ic = Color.FromArgb(145, 150, 160);
+            using (Pen p = new Pen(ic, Math.Max(1.4f, 1.4f * _s)))
+            {
+                p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
+                if (isSpeaker)
+                {
+                    g.DrawPolygon(p, new PointF[]
+                    {
+                        new PointF(cx - Sc(5), cy - Sc(2.5f)),
+                        new PointF(cx - Sc(2.5f), cy - Sc(2.5f)),
+                        new PointF(cx + Sc(1.5f), cy - Sc(5.5f)),
+                        new PointF(cx + Sc(1.5f), cy + Sc(5.5f)),
+                        new PointF(cx - Sc(2.5f), cy + Sc(2.5f)),
+                        new PointF(cx - Sc(5), cy + Sc(2.5f))
+                    });
+                }
+                else
+                {
+                    g.DrawRectangle(p, cx - Sc(2.5f), cy - Sc(5.5f), Sc(5), Sc(7));
+                    g.DrawArc(p, cx - Sc(4.8f), cy - Sc(2.5f), Sc(9.6f), Sc(7), 0, 180);
+                    g.DrawLine(p, cx, cy + Sc(4.5f), cx, cy + Sc(6.5f));
+                }
+                // 静音斜线（明确提示未录制音频）
+                g.DrawLine(p, cx - Sc(5.5f), cy - Sc(5.5f), cx + Sc(5.5f), cy + Sc(5.5f));
+            }
+            DrawChevronDown(g, r.Right - Sc(8), cy);
+        }
+
         private void StartLongCapture()
         {
             CommitTextBox();
@@ -3951,6 +4572,7 @@ namespace SnapShot
             if (disposing)
             {
                 if (_toastTimer != null) _toastTimer.Dispose();
+                if (_qualityMenu != null) { _qualityMenu.Dispose(); _qualityMenu = null; }
                 if (_flushCoalesceTimer != null) { _flushCoalesceTimer.Stop(); _flushCoalesceTimer.Dispose(); _flushCoalesceTimer = null; }
                 if (_gBack != null) { _gBack.Dispose(); _gBack = null; }
                 DisposeCachedFonts();
