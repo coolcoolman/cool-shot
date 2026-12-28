@@ -73,7 +73,7 @@ After entering capture mode (using the clean default arrow cursor):
 2. Choose your options on the bottom recording toolbar:
    - **Format**: `MP4` (hardware-accelerated H.264 via Windows Media Foundation) or `GIF` (infinite-loop GIF89a with frame-diff bounding box optimization);
    - **Quality**: `SD` (15fps MP4 / 10fps GIF), `HD` (24fps / 15fps), or `Ultra` (30fps / 20fps).
-3. Click the blue **`Record`** button to start a smooth **`3 → 2 → 1` circular countdown** inside the region (you can cancel anytime during the countdown).
+3. Click **`Record`** to start a 3-second countdown inside the region (you can cancel anytime during the countdown).
 4. Once recording begins, a `WDA_EXCLUDEFROMCAPTURE`-protected frame and draggable floating HUD appear with timer, **Pause/Resume**, **Cancel**, and **Stop**.
 5. Click **`Stop`** to open the **Recording Preview** window (auto-loops MP4 and GIF; MP4 includes Play/Pause and a clickable seek bar):
    - **`Copy`**: copies the MP4/GIF file to the clipboard so you can `Ctrl + V` straight into QQ, WeChat, Discord, or Explorer (stays valid after closing preview);

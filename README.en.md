@@ -45,11 +45,10 @@
   - Compact `24bpp RGB` row buffer supports up to **`60,000 px`** height with `O(dy)` incremental thumbnail preview.
   - `WDA_EXCLUDEFROMCAPTURE` + outward border offset prevent blue borders from leaking into captured frames.
   - Dense per-row `SAD` refinement eliminates `±1px` odd/even parity drift (verified `120/120` frames, `21,954 px`, `diff = 0`).
-- **Screen Recording (MP4 / GIF, Zero Dependencies, Pure Software Pipeline)**
-  - Top floating mode bar switches between **Shot / Record / Long / Hide window**; recording bar offers **MP4 (native Windows Media Foundation H.264 software encoding, avoiding GPU MFT crashes)** and **GIF (adaptive 256-color weighted Median Cut + isolated Global/Local palettes + box/area downsampling + Redmean perceptual distance + LZW idle merging)** with custom dark-themed **SD / HD / Ultra** quality presets.
-  - **QQ-style minimal 3-second countdown** (`UpdateLayeredWindow` true per-pixel alpha circle `3 → 2 → 1`), floating recording HUD with pulsing timer, **Pause/Resume**, **Cancel**, and **Stop & Save**, protected by `WDA_EXCLUDEFROMCAPTURE`.
-  - **Zero-copy high-precision capture**: direct unmanaged pointer transfer for MP4 (eliminating duplicate 16 MB/frame copies), `1ms` timer resolution, adaptive bitrate, wall-clock timestamps, and live cursor overlay (`1080p` throughput up to **`58.7 fps`**).
-  - **Recording Preview Window** (pure WinForms + `IMFSourceReader` software decoding, zero WPF): playback/pause, seek bar, **Copy** (centered true-alpha toast *"Copied to clipboard"*), and **Download**. *(Video-only in this zero-dependency build.)*
+- **Screen Recording (MP4 / GIF, Zero Dependencies)**
+  - Top mode bar switches between **Shot / Record / Long / Hide window** and automatically hides once a region is selected; exports **MP4** and **GIF** with **SD / HD / Ultra** quality presets.
+  - Floating recording controls support timer, **Pause/Resume**, **Cancel**, **Stop**, and live mouse cursor capture.
+  - Built-in preview window after recording supports playback/pause, seek, **Copy**, and **Download**. *(Video-only in this zero-dependency build.)*
 - **Always-on-Top Pin Windows**
   - Pin screenshots on screen (`Ctrl+T` / `Ctrl+P`) with drag, wheel zoom (clamped to `4096px`), `Ctrl+Wheel` opacity, context menu copy/save, double-click or `Esc` close.
 - **System Tray & Global Hotkey**

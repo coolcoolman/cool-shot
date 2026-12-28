@@ -730,6 +730,10 @@ namespace SnapShot
             }
 
             LayoutTopModeBar();
+            if (!_topBarRect.IsEmpty && _topBarRect.Contains(_mousePos))
+            {
+                _hoverWinRect = Rectangle.Empty;
+            }
 
             // 首帧完整渲染并同步 _prev* 状态，彻底消除呼出后首次鼠标移动重复全屏重绘！
             RenderRegionToBack(new Rectangle(0, 0, _vw, _vh));
@@ -1384,6 +1388,18 @@ namespace SnapShot
 
         private void LayoutTopModeBar()
         {
+            // 仅在呼出选择候选区域阶段显示顶部操作栏；选区完成后自动隐藏
+            if (_mode != InteractionMode.Selecting)
+            {
+                _topBarRect = Rectangle.Empty;
+                _topGripRect = Rectangle.Empty;
+                _tabShotRect = Rectangle.Empty;
+                _tabRecRect = Rectangle.Empty;
+                _tabLongRect = Rectangle.Empty;
+                _hideWinRect = Rectangle.Empty;
+                return;
+            }
+
             Rectangle mon = GetMonitorLocalRect(_selRect.IsEmpty ? new Rectangle(_mousePos.X, _mousePos.Y, 1, 1) : _selRect);
             int h = Sc(40);
             int gripW = Sc(18);
@@ -1406,13 +1422,14 @@ namespace SnapShot
                 y = _topBarManualPos.Y;
                 if (x < mon.Left + Sc(8)) x = mon.Left + Sc(8);
                 if (x + totalW > mon.Right - Sc(8)) x = mon.Right - totalW - Sc(8);
-                if (y < mon.Top + Sc(8)) y = mon.Top + Sc(8);
+                if (y < mon.Top) y = mon.Top;
                 if (y + h > mon.Bottom - Sc(8)) y = mon.Bottom - h - Sc(8);
             }
             else
             {
+                // 紧贴屏幕顶部居中显示
                 x = mon.Left + (mon.Width - totalW) / 2;
-                y = mon.Top + Sc(16);
+                y = mon.Top;
             }
 
             _topBarRect = new Rectangle(x, y, totalW, h);
@@ -1735,6 +1752,7 @@ namespace SnapShot
 
         private bool ShouldShowMagnifier()
         {
+            if (!_topBarRect.IsEmpty && _topBarRect.Contains(_mousePos)) return false;
             return (_mode == InteractionMode.Selecting) ||
                    (_dragHandle >= DragHandle.TopLeft && _dragHandle <= DragHandle.BottomRight);
         }
@@ -3160,8 +3178,14 @@ namespace SnapShot
                 {
                     if (!_topBarRect.IsEmpty && _topBarRect.Contains(e.Location))
                     {
+                        bool clearedHover = !_hoverWinRect.IsEmpty;
+                        if (clearedHover) _hoverWinRect = Rectangle.Empty;
                         Cursor = _topGripRect.Contains(e.Location) ? Cursors.Default : Cursors.Hand;
-                        if (topChanged) FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)) });
+                        // 仅在刚进入/离开按钮或刚清除预览框时刷新一次，彻底消除悬停卡顿！
+                        if (topChanged || clearedHover)
+                        {
+                            FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)) });
+                        }
                         return;
                     }
                     UpdateHoverWindow(e.Location);
@@ -4392,11 +4416,37 @@ namespace SnapShot
 
         private void DrawTopModeBar(Graphics g)
         {
-            using (GraphicsPath gp = IconHelper.RoundedRect(_topBarRect, Sc(10)))
-            using (SolidBrush bg = new SolidBrush(Color.FromArgb(242, 26, 27, 30)))
+            Rectangle mon = GetMonitorLocalRect(_topBarRect);
+            bool dockedTop = (!_topBarDragged || _topBarRect.Top <= mon.Top + 1);
+            GraphicsPath gp = null;
+            try
             {
-                g.FillPath(bg, gp);
-                g.DrawPath(_penPanelBorder, gp);
+                if (dockedTop)
+                {
+                    // 贴顶样式：上边平直紧贴屏幕顶边，下边圆角
+                    float r = Sc(10);
+                    float d = r * 2f;
+                    gp = new GraphicsPath();
+                    gp.AddLine(_topBarRect.Left, _topBarRect.Top, _topBarRect.Right, _topBarRect.Top);
+                    gp.AddLine(_topBarRect.Right, _topBarRect.Top, _topBarRect.Right, _topBarRect.Bottom - r);
+                    gp.AddArc(_topBarRect.Right - d, _topBarRect.Bottom - d, d, d, 0, 90);
+                    gp.AddLine(_topBarRect.Right - r, _topBarRect.Bottom, _topBarRect.Left + r, _topBarRect.Bottom);
+                    gp.AddArc(_topBarRect.Left, _topBarRect.Bottom - d, d, d, 90, 90);
+                    gp.CloseFigure();
+                }
+                else
+                {
+                    gp = IconHelper.RoundedRect(_topBarRect, Sc(10));
+                }
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(242, 26, 27, 30)))
+                {
+                    g.FillPath(bg, gp);
+                    g.DrawPath(_penPanelBorder, gp);
+                }
+            }
+            finally
+            {
+                if (gp != null) gp.Dispose();
             }
 
             // 左侧可拖动 6 点抓手 ⋮⋮
