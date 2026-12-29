@@ -543,6 +543,7 @@ namespace SnapShot
         private readonly List<ToolbarBtn> _toolbarButtons = new List<ToolbarBtn>();
         private Rectangle _toolbarRect = Rectangle.Empty;
         private Rectangle _propBarRect = Rectangle.Empty;
+        private Rectangle _selectedBadgeRect = Rectangle.Empty;
         private Rectangle _gripRect = Rectangle.Empty;
         private bool _hoverGrip = false;
         private bool _toolbarDragged = false;
@@ -554,6 +555,12 @@ namespace SnapShot
         private int _hoverColorIdx = -1;
         private bool _hoverShadowToggle = false;
         private bool _propPlacedAbove = false;
+
+        // 除顶部模式栏外，其余操作栏统一的外边距与间距标准
+        private int BarGap { get { return Sc(8); } }
+        private int SubBarGap { get { return Sc(8); } }
+        private int ScreenMargin { get { return Sc(8); } }
+        private int InnerEdgePad { get { return Sc(8); } }
 
         // 缓存 GDI+ 字体与画笔
         private Font _fontBadge;
@@ -1145,12 +1152,14 @@ namespace SnapShot
             int bottom = _selRect.Bottom - Sc(3);
 
             // 若工具栏/属性栏收进选区内部底边（如截全屏），留出顶部安全界避免文本子控件遮挡操作栏
-            if (_propPlacedAbove && !_toolbarRect.IsEmpty)
+            if (!_toolbarRect.IsEmpty && _toolbarRect.IntersectsWith(_selRect))
             {
-                int barTop = (!_propBarRect.IsEmpty ? Math.Min(_propBarRect.Top, _toolbarRect.Top) : _toolbarRect.Top);
+                int barTop = (!_propBarRect.IsEmpty && _propBarRect.IntersectsWith(_selRect)
+                    ? Math.Min(_propBarRect.Top, _toolbarRect.Top)
+                    : _toolbarRect.Top);
                 if (barTop > _selRect.Top + Sc(60) && barTop < bottom)
                 {
-                    bottom = barTop - Sc(6);
+                    bottom = barTop - SubBarGap;
                 }
             }
             if (right < left + Sc(20)) right = left + Sc(20);
@@ -1438,6 +1447,86 @@ namespace SnapShot
             _tabLongRect = new Rectangle(cx, ty, wLong, tabH);
         }
 
+        private void MeasureBadgeSize(Rectangle activeRect, out int bw, out int bh)
+        {
+            bool extended = (_mode == InteractionMode.Selected && activeRect.Width >= Sc(220));
+            string txt = activeRect.Width.ToString() + " * " + activeRect.Height.ToString();
+            int tw;
+            if (txt == _lastBadgeTxt && _lastBadgeTxtW > 0)
+            {
+                tw = _lastBadgeTxtW;
+            }
+            else
+            {
+                SizeF sz = _gBack.MeasureString(txt, _fontBadge);
+                tw = (int)Math.Ceiling(sz.Width);
+                _lastBadgeTxt = txt;
+                _lastBadgeTxtW = tw;
+            }
+            bw = extended ? (tw + Sc(216)) : (tw + Sc(18));
+            bh = Sc(26);
+        }
+
+        private Rectangle PlaceBadgePreferred(Rectangle activeRect, int bw, int bh, Rectangle mon,
+            Rectangle obs1, Rectangle obs2, Rectangle obs3)
+        {
+            int margin = ScreenMargin;
+            int gap = BarGap;
+            int subGap = SubBarGap;
+            int innerPad = InnerEdgePad;
+            int padV = Math.Max(0, subGap - 1);
+
+            Func<Rectangle, bool> hitsAny = delegate(Rectangle cand)
+            {
+                if (!obs1.IsEmpty && cand.IntersectsWith(Rectangle.Inflate(obs1, padV, padV))) return true;
+                if (!obs2.IsEmpty && cand.IntersectsWith(Rectangle.Inflate(obs2, padV, padV))) return true;
+                if (!obs3.IsEmpty && cand.IntersectsWith(Rectangle.Inflate(obs3, padV, padV))) return true;
+                return false;
+            };
+            Func<Rectangle, bool> inScreen = delegate(Rectangle cand)
+            {
+                return cand.Left >= mon.Left + margin && cand.Right <= mon.Right - margin &&
+                       cand.Top >= mon.Top + margin && cand.Bottom <= mon.Bottom - margin;
+            };
+
+            // 1. 首选：上外侧（左对齐选区）
+            int bxTop = Math.Max(mon.Left + margin, Math.Min(mon.Right - margin - bw, activeRect.Left));
+            Rectangle rAbove = new Rectangle(bxTop, activeRect.Top - gap - bh, bw, bh);
+            if (inScreen(rAbove) && !hitsAny(rAbove)) return rAbove;
+
+            // 2. 次选：右外侧（顶边与选区对齐，左/上占满而右侧有空时使用）
+            int bySide = Math.Max(mon.Top + margin, Math.Min(mon.Bottom - margin - bh, activeRect.Top));
+            Rectangle rRight = new Rectangle(activeRect.Right + gap, bySide, bw, bh);
+            if (inScreen(rRight) && !hitsAny(rRight)) return rRight;
+
+            // 3. 第三选：左外侧（顶边与选区对齐，右/上占满而左侧有空时使用）
+            Rectangle rLeft = new Rectangle(activeRect.Left - gap - bw, bySide, bw, bh);
+            if (inScreen(rLeft) && !hitsAny(rLeft)) return rLeft;
+
+            // 4. 兜底：上、右、左外侧均空间不足，才收进候选框内（先左上，若遮挡则左下）
+            int bxIn = Math.Max(mon.Left + margin, Math.Min(mon.Right - margin - bw, activeRect.Left + innerPad));
+            int byInTop = Math.Max(activeRect.Top + innerPad, mon.Top + margin);
+            Rectangle rInTop = new Rectangle(bxIn, byInTop, bw, bh);
+            if (inScreen(rInTop) && !hitsAny(rInTop)) return rInTop;
+
+            int byInBot = Math.Min(activeRect.Bottom - innerPad, mon.Bottom - margin) - bh;
+            Rectangle rInBot = new Rectangle(bxIn, byInBot, bw, bh);
+            if (inScreen(rInBot) && !hitsAny(rInBot)) return rInBot;
+
+            int clampedY = Math.Max(mon.Top + margin, Math.Min(mon.Bottom - margin - bh, byInTop));
+            return new Rectangle(bxIn, clampedY, bw, bh);
+        }
+
+        private bool IsAdjustingSelectionRect
+        {
+            get
+            {
+                return _isMouseDown &&
+                       (_dragHandle == DragHandle.MoveSelection ||
+                        (_dragHandle >= DragHandle.TopLeft && _dragHandle <= DragHandle.BottomRight));
+            }
+        }
+
         private void LayoutRecordBar()
         {
             if (_captureTab != CaptureTabMode.Record || _mode != InteractionMode.Selected || _selRect.Width < 4 || _selRect.Height < 4)
@@ -1446,8 +1535,18 @@ namespace SnapShot
                 return;
             }
             Rectangle screenLocal = GetMonitorLocalRect(_selRect);
-            int margin = Sc(10);
-            int gapY = Sc(8);
+            if (IsAdjustingSelectionRect)
+            {
+                _recBarRect = Rectangle.Empty;
+                int bwA, bhA;
+                MeasureBadgeSize(_selRect, out bwA, out bhA);
+                _selectedBadgeRect = PlaceBadgePreferred(_selRect, bwA, bhA, screenLocal, Rectangle.Empty, Rectangle.Empty, Rectangle.Empty);
+                return;
+            }
+            int margin = ScreenMargin;
+            int gapY = BarGap;
+            int subGap = SubBarGap;
+            int innerPad = InnerEdgePad;
             int h = Sc(42);
             int padX = Sc(12);
 
@@ -1470,14 +1569,46 @@ namespace SnapShot
             if (x < screenLocal.Left + margin) x = screenLocal.Left + margin;
             if (x + totalW > screenLocal.Right - margin) x = screenLocal.Right - totalW - margin;
 
+            int bw, bh;
+            MeasureBadgeSize(_selRect, out bw, out bh);
+            int bxTop = Math.Max(screenLocal.Left + margin, Math.Min(screenLocal.Right - margin - bw, _selRect.Left));
+            bool canBadgeAbove = (_selRect.Top - gapY - bh >= screenLocal.Top + margin);
+            bool canBadgeRight = (_selRect.Right + gapY + bw <= screenLocal.Right - margin);
+            bool canBadgeLeft = (_selRect.Left - gapY - bw >= screenLocal.Left + margin);
+
             int belowSpace = screenLocal.Bottom - margin - (_selRect.Bottom + gapY);
             int aboveSpace = (_selRect.Top - gapY) - (screenLocal.Top + margin);
             int y;
-            if (belowSpace >= h) y = _selRect.Bottom + gapY;
-            else if (aboveSpace >= h) y = _selRect.Top - h - gapY;
-            else y = Math.Min(_selRect.Bottom, screenLocal.Bottom) - Sc(14) - h;
+            Rectangle badgeRect = Rectangle.Empty;
 
-            _recBarRect = new Rectangle(x, y, totalW, h);
+            if (belowSpace >= h)
+            {
+                // 1. 下边距够：录屏栏放下方框外，圆角框按 上→右→左→内 摆放
+                y = _selRect.Bottom + gapY;
+                _recBarRect = new Rectangle(x, y, totalW, h);
+                badgeRect = PlaceBadgePreferred(_selRect, bw, bh, screenLocal, _recBarRect, Rectangle.Empty, Rectangle.Empty);
+            }
+            else if (canBadgeAbove && aboveSpace >= bh + subGap + h)
+            {
+                // 2. 下边距不够且上方够叠放：圆角框贴上外侧，录屏栏始终在圆角框上面
+                badgeRect = new Rectangle(bxTop, _selRect.Top - gapY - bh, bw, bh);
+                y = badgeRect.Top - subGap - h;
+                _recBarRect = new Rectangle(x, y, totalW, h);
+            }
+            else
+            {
+                // 3. 上方高度不够同时放圆角框和录屏栏：优先保圆角框在外部（上→右→左→内），录屏栏放下（收进框内右下角）
+                int innerBottom = Math.Min(_selRect.Bottom - innerPad, screenLocal.Bottom - margin);
+                int innerRight = Math.Min(_selRect.Right - innerPad, screenLocal.Right - margin);
+                y = innerBottom - h;
+                if (x + totalW > innerRight) x = innerRight - totalW;
+                if (x < screenLocal.Left + margin) x = screenLocal.Left + margin;
+                if (y < screenLocal.Top + margin) y = screenLocal.Top + margin;
+                _recBarRect = new Rectangle(x, y, totalW, h);
+                badgeRect = PlaceBadgePreferred(_selRect, bw, bh, screenLocal, _recBarRect, Rectangle.Empty, Rectangle.Empty);
+            }
+
+            _selectedBadgeRect = badgeRect;
             int cy = y + (h - btnH) / 2;
             int cx = x + padX + wFmtLbl;
             _recMp4Rect = new Rectangle(cx, cy, wMp4, btnH); cx += wMp4;
@@ -1514,8 +1645,23 @@ namespace SnapShot
                 _toolbarRect = Rectangle.Empty;
                 _propBarRect = Rectangle.Empty;
                 _gripRect = Rectangle.Empty;
+                _selectedBadgeRect = Rectangle.Empty;
                 _radiusTrackRect = Rectangle.Empty;
                 _shadowToggleRect = Rectangle.Empty;
+                return;
+            }
+
+            if (IsAdjustingSelectionRect)
+            {
+                _toolbarRect = Rectangle.Empty;
+                _propBarRect = Rectangle.Empty;
+                _gripRect = Rectangle.Empty;
+                _colorBtnRects.Clear();
+                _widthTrackRect = Rectangle.Empty;
+                int bwA, bhA;
+                MeasureBadgeSize(_selRect, out bwA, out bhA);
+                _selectedBadgeRect = PlaceBadgePreferred(_selRect, bwA, bhA, GetMonitorLocalRect(_selRect),
+                    Rectangle.Empty, Rectangle.Empty, Rectangle.Empty);
                 return;
             }
 
@@ -1530,21 +1676,32 @@ namespace SnapShot
             }
 
             Rectangle screenLocal = GetMonitorLocalRect(_selRect);
-            int margin = Sc(10);
-            int gapY = Sc(8);
+            int margin = ScreenMargin;
+            int gapY = BarGap;
+            int subGap = SubBarGap;
+            int innerPad = InnerEdgePad;
             bool showProp = (_activeTool != DrawTool.None);
-            int extraPropSpace = showProp ? (_propBarHeight + Sc(6)) : 0;
+            int extraPropSpace = showProp ? (_propBarHeight + subGap) : 0;
+
+            int bw, bh;
+            MeasureBadgeSize(_selRect, out bw, out bh);
+            int bxTop = Math.Max(screenLocal.Left + margin, Math.Min(screenLocal.Right - margin - bw, _selRect.Left));
+            bool canBadgeAbove = (_selRect.Top - gapY - bh >= screenLocal.Top + margin);
+            bool canBadgeRight = (_selRect.Right + gapY + bw <= screenLocal.Right - margin);
+            bool canBadgeLeft = (_selRect.Left - gapY - bw >= screenLocal.Left + margin);
 
             int x, y;
+            int toolbarZone = 0; // 0=下方框外, 1=上方框外, 2=框内/手动
+            Rectangle preBadge = Rectangle.Empty;
             if (_toolbarDragged)
             {
                 x = _toolbarManualPos.X;
                 y = _toolbarManualPos.Y;
-                // 夹紧在屏幕可视区域内，防止拖出边界
                 if (x < screenLocal.Left + margin) x = screenLocal.Left + margin;
                 if (x + totalW > screenLocal.Right - margin) x = screenLocal.Right - totalW - margin;
                 if (y < screenLocal.Top + margin) y = screenLocal.Top + margin;
                 if (y + _toolbarHeight > screenLocal.Bottom - margin) y = screenLocal.Bottom - _toolbarHeight - margin;
+                toolbarZone = 2;
             }
             else
             {
@@ -1558,23 +1715,40 @@ namespace SnapShot
 
                 if (belowSpace >= _toolbarHeight + extraPropSpace)
                 {
-                    // 1. 优先放在选区右下角外侧
+                    // 1. 下边距够放 主栏+属性栏：放下方框外
                     y = _selRect.Bottom + gapY;
+                    toolbarZone = 0;
                 }
-                else if (aboveSpace >= _toolbarHeight + extraPropSpace)
+                else if (canBadgeAbove && aboveSpace >= bh + subGap + _toolbarHeight + extraPropSpace)
                 {
-                    // 2. 下方放不下（含属性栏），翻转到选区右上角外侧
-                    y = _selRect.Top - _toolbarHeight - gapY;
+                    // 2. 下边距不够，上方够叠放：[属性栏?] → [主栏] → [圆角框] → [选区框]
+                    preBadge = new Rectangle(bxTop, _selRect.Top - gapY - bh, bw, bh);
+                    y = preBadge.Top - subGap - _toolbarHeight;
+                    toolbarZone = 1;
+                }
+                else if (belowSpace >= _toolbarHeight)
+                {
+                    // 3. 下方至少能放主工具栏：主栏放下方框外，圆角框优先上外侧
+                    y = _selRect.Bottom + gapY;
+                    toolbarZone = 0;
+                }
+                else if (canBadgeAbove && aboveSpace >= bh + subGap + _toolbarHeight)
+                {
+                    // 4. 上方够放 主栏 + 圆角框：工具栏严格位于圆角框上面
+                    preBadge = new Rectangle(bxTop, _selRect.Top - gapY - bh, bw, bh);
+                    y = preBadge.Top - subGap - _toolbarHeight;
+                    toolbarZone = 1;
                 }
                 else
                 {
-                    // 3. 上下外侧都放不下（如截全屏 / 超大窗口），收进选区内部右下角（并留出舒适边距）
-                    int innerBottom = Math.Min(_selRect.Bottom, screenLocal.Bottom) - Sc(14);
+                    // 5. 上方高度不够同时放圆角框与操作栏：优先保留圆角框在外部（上→右→左→内），操作栏放下（收进框内右下角）
+                    int innerBottom = Math.Min(_selRect.Bottom - innerPad, screenLocal.Bottom - margin);
+                    int innerRight = Math.Min(_selRect.Right - innerPad, screenLocal.Right - margin);
                     y = innerBottom - _toolbarHeight;
-                    int innerRight = Math.Min(_selRect.Right, screenLocal.Right) - Sc(14);
                     if (x + totalW > innerRight) x = innerRight - totalW;
                     if (x < screenLocal.Left + margin) x = screenLocal.Left + margin;
                     if (y < screenLocal.Top + margin) y = screenLocal.Top + margin;
+                    toolbarZone = 2;
                 }
             }
 
@@ -1598,7 +1772,7 @@ namespace SnapShot
                 }
             }
 
-            // 二级属性栏自适应：根据主工具栏当前位置自动决定放下方还是上方
+            // 二级属性栏自适应：优先向选区外侧展开
             _colorBtnRects.Clear();
             if (showProp)
             {
@@ -1607,16 +1781,35 @@ namespace SnapShot
                 int colGap = Sc(6);
                 int propW = Sc(46) + trackW + Sc(40) + Palette.Length * colSz + (Palette.Length - 1) * colGap + Sc(12);
 
-                // 默认跟随主工具栏右对齐（若靠左就左对齐），始终保持在屏幕内
                 int px = _toolbarRect.Right - propW;
                 if (px < screenLocal.Left + margin) px = _toolbarRect.Left;
                 if (px + propW > screenLocal.Right - margin) px = screenLocal.Right - propW - margin;
                 if (px < screenLocal.Left + margin) px = screenLocal.Left + margin;
 
-                bool canPlaceBelow = (_toolbarRect.Bottom + Sc(6) + _propBarHeight <= screenLocal.Bottom - margin);
-                _propPlacedAbove = !canPlaceBelow;
-                int py = _propPlacedAbove ? (_toolbarRect.Top - _propBarHeight - Sc(6)) : (_toolbarRect.Bottom + Sc(6));
+                bool canPlaceBelow = (_toolbarRect.Bottom + subGap + _propBarHeight <= screenLocal.Bottom - margin);
+                bool canPlaceAbove = (_toolbarRect.Top - subGap - _propBarHeight >= screenLocal.Top + margin);
+
+                if (toolbarZone == 1)
+                {
+                    // 主栏在选区上方框外：优先继续往上方框外展开（始终在圆角框上方）
+                    _propPlacedAbove = canPlaceAbove || !canPlaceBelow;
+                }
+                else if (toolbarZone == 0)
+                {
+                    _propPlacedAbove = !canPlaceBelow && canPlaceAbove;
+                }
+                else if (!_toolbarDragged)
+                {
+                    _propPlacedAbove = canPlaceAbove || !canPlaceBelow;
+                }
+                else
+                {
+                    _propPlacedAbove = !canPlaceBelow && canPlaceAbove;
+                }
+
+                int py = _propPlacedAbove ? (_toolbarRect.Top - _propBarHeight - subGap) : (_toolbarRect.Bottom + subGap);
                 if (py < screenLocal.Top + margin) py = screenLocal.Top + margin;
+                if (py + _propBarHeight > screenLocal.Bottom - margin) py = screenLocal.Bottom - _propBarHeight - margin;
 
                 _propBarRect = new Rectangle(px, py, propW, _propBarHeight);
                 _widthTrackRect = new Rectangle(px + Sc(46), py + (_propBarHeight - Sc(16)) / 2, trackW, Sc(16));
@@ -1633,6 +1826,17 @@ namespace SnapShot
             {
                 _propBarRect = Rectangle.Empty;
                 _widthTrackRect = Rectangle.Empty;
+            }
+
+            // 最终确定圆角框位置：已按规则预设的直接使用，否则按 上→右→左→内 计算并避让主栏/属性栏
+            if (!preBadge.IsEmpty && !preBadge.IntersectsWith(_toolbarRect) &&
+                (_propBarRect.IsEmpty || !preBadge.IntersectsWith(_propBarRect)))
+            {
+                _selectedBadgeRect = preBadge;
+            }
+            else
+            {
+                _selectedBadgeRect = PlaceBadgePreferred(_selRect, bw, bh, screenLocal, _toolbarRect, _propBarRect, Rectangle.Empty);
             }
         }
 
@@ -1779,56 +1983,20 @@ namespace SnapShot
         {
             if (activeRect.IsEmpty || activeRect.Width <= 0 || activeRect.Height <= 0) return Rectangle.Empty;
 
-            // 选中状态展示 QQNT 同款：尺寸 * + 圆角滑块 + 阴影开关（缓存文字宽度，避免高频移动重复 MeasureString）
-            bool extended = (_mode == InteractionMode.Selected && activeRect.Width >= Sc(220));
-            string txt = activeRect.Width.ToString() + " * " + activeRect.Height.ToString();
-            int tw;
-            if (txt == _lastBadgeTxt && _lastBadgeTxtW > 0)
+            if (_mode == InteractionMode.Selected && activeRect == _selRect && !_selectedBadgeRect.IsEmpty)
             {
-                tw = _lastBadgeTxtW;
+                return _selectedBadgeRect;
             }
-            else
-            {
-                SizeF sz = _gBack.MeasureString(txt, _fontBadge);
-                tw = (int)Math.Ceiling(sz.Width);
-                _lastBadgeTxt = txt;
-                _lastBadgeTxtW = tw;
-            }
-            int bw = extended ? (tw + Sc(216)) : (tw + Sc(18));
-            int bh = Sc(26);
-            int bx = activeRect.Left;
-            int by = activeRect.Top - bh - Sc(6);
-            if (by < 4) by = activeRect.Top + Sc(6);
-            if (bx + bw > _vw - 4) bx = _vw - bw - 4;
-            if (bx < 4) bx = 4;
 
-            Rectangle badgeR = new Rectangle(bx, by, bw, bh);
-
-            // 若工具栏翻转到了选区上方（如框选右下角折叠托盘/任务栏附近），避让开工具栏和属性栏，绝不重叠遮挡取消按钮！
-            Rectangle obsBar = !_toolbarRect.IsEmpty ? _toolbarRect : _recBarRect;
-            if (_mode == InteractionMode.Selected && !obsBar.IsEmpty)
-            {
-                bool hitBar = badgeR.IntersectsWith(obsBar) ||
-                              (!_propBarRect.IsEmpty && badgeR.IntersectsWith(_propBarRect));
-                if (hitBar)
-                {
-                    int topObstacle = obsBar.Top;
-                    if (!_propBarRect.IsEmpty && _propPlacedAbove && _propBarRect.Top < topObstacle)
-                    {
-                        topObstacle = _propBarRect.Top;
-                    }
-                    int aboveY = topObstacle - bh - Sc(6);
-                    if (aboveY >= 4)
-                    {
-                        badgeR.Y = aboveY;
-                    }
-                    else
-                    {
-                        badgeR.Y = activeRect.Top + Sc(6);
-                    }
-                }
-            }
-            return badgeR;
+            int bw, bh;
+            MeasureBadgeSize(activeRect, out bw, out bh);
+            Rectangle mon = GetMonitorLocalRect(activeRect);
+            Rectangle obsBar = (_mode == InteractionMode.Selected)
+                ? (!_toolbarRect.IsEmpty ? _toolbarRect : _recBarRect)
+                : Rectangle.Empty;
+            Rectangle obsProp = (_mode == InteractionMode.Selected) ? _propBarRect : Rectangle.Empty;
+            Rectangle obsTop = (_mode == InteractionMode.Selecting) ? _topBarRect : Rectangle.Empty;
+            return PlaceBadgePreferred(activeRect, bw, bh, mon, obsBar, obsProp, obsTop);
         }
 
         private Rectangle ComputeTooltipRect()
@@ -1862,17 +2030,19 @@ namespace SnapShot
             int tw = (int)Math.Ceiling(sz.Width) + Sc(14);
             int th = Sc(24);
             int tx = anchorRect.Left + (anchorRect.Width - tw) / 2;
-            int ty = _toolbarRect.Top - th - Sc(7);
+            int tipGap = SubBarGap;
+            int margin = ScreenMargin;
+            int ty = _toolbarRect.Top - th - tipGap;
             if (_propPlacedAbove && !_propBarRect.IsEmpty)
             {
-                ty = _propBarRect.Top - th - Sc(7);
+                ty = _propBarRect.Top - th - tipGap;
             }
-            if (ty < 4)
+            if (ty < margin)
             {
-                ty = (!_propPlacedAbove && !_propBarRect.IsEmpty ? _propBarRect.Bottom : _toolbarRect.Bottom) + Sc(7);
+                ty = (!_propPlacedAbove && !_propBarRect.IsEmpty ? _propBarRect.Bottom : _toolbarRect.Bottom) + tipGap;
             }
-            if (tx < 4) tx = 4;
-            if (tx + tw > _vw - 4) tx = _vw - tw - 4;
+            if (tx < margin) tx = margin;
+            if (tx + tw > _vw - margin) tx = _vw - tw - margin;
             return new Rectangle(tx, ty, tw, th);
         }
 
@@ -3148,11 +3318,25 @@ namespace SnapShot
             }
 
             DragHandle hh = HitTestHandle(e.Location);
-            if (hh != DragHandle.None) { _dragHandle = hh; return; }
+            if (hh != DragHandle.None)
+            {
+                Rectangle oldTb = ExpandRect(_toolbarRect, Sc(10));
+                Rectangle oldPb = ExpandRect(_propBarRect, Sc(10));
+                Rectangle oldRb = ExpandRect(_recBarRect, Sc(10));
+                _dragHandle = hh;
+                LayoutToolbars();
+                FlushDirty(new Rectangle[] { oldTb, oldPb, oldRb, ExpandRect(_selRect, Sc(14)) });
+                return;
+            }
 
             if (_selRect.Contains(e.Location) && _annotations.Count == 0)
             {
+                Rectangle oldTb = ExpandRect(_toolbarRect, Sc(10));
+                Rectangle oldPb = ExpandRect(_propBarRect, Sc(10));
+                Rectangle oldRb = ExpandRect(_recBarRect, Sc(10));
                 _dragHandle = DragHandle.MoveSelection;
+                LayoutToolbars();
+                FlushDirty(new Rectangle[] { oldTb, oldPb, oldRb, ExpandRect(_selRect, Sc(14)) });
             }
             else if (_annotations.Count == 0)
             {
@@ -3382,6 +3566,9 @@ namespace SnapShot
         {
             base.OnMouseUp(e);
             if (!_isMouseDown) return;
+            bool wasAdjusting = (_dragHandle == DragHandle.MoveSelection ||
+                                 (_dragHandle >= DragHandle.TopLeft && _dragHandle <= DragHandle.BottomRight));
+            Rectangle oldBadge = ExpandRect(_selectedBadgeRect, Sc(6));
             _isMouseDown = false;
 
             if (_dragHandle == DragHandle.NewSelection)
@@ -3453,6 +3640,20 @@ namespace SnapShot
             }
 
             _dragHandle = DragHandle.None;
+            if (wasAdjusting)
+            {
+                LayoutToolbars();
+                FlushDirty(new Rectangle[]
+                {
+                    ExpandRect(_selRect, Sc(14)),
+                    oldBadge,
+                    ExpandRect(_selectedBadgeRect, Sc(6)),
+                    ExpandRect(_toolbarRect, Sc(10)),
+                    ExpandRect(_propBarRect, Sc(10)),
+                    ExpandRect(_recBarRect, Sc(10))
+                });
+                return;
+            }
             FlushDirty(new Rectangle[] { ExpandRect(_selRect, Sc(14)) });
         }
 
@@ -3461,11 +3662,24 @@ namespace SnapShot
             base.OnMouseCaptureChanged(e);
             if (!Capture && _isMouseDown)
             {
+                bool wasAdjusting = (_dragHandle == DragHandle.MoveSelection ||
+                                     (_dragHandle >= DragHandle.TopLeft && _dragHandle <= DragHandle.BottomRight));
                 _isMouseDown = false;
                 _dragHandle = DragHandle.None;
                 _dragStartAnn = null;
                 _annHandleIdx = -1;
                 _annModifiedDuringDrag = false;
+                if (wasAdjusting && _mode == InteractionMode.Selected)
+                {
+                    LayoutToolbars();
+                    FlushDirty(new Rectangle[]
+                    {
+                        ExpandRect(_selRect, Sc(14)),
+                        ExpandRect(_toolbarRect, Sc(10)),
+                        ExpandRect(_propBarRect, Sc(10)),
+                        ExpandRect(_recBarRect, Sc(10))
+                    });
+                }
             }
         }
 

@@ -1086,14 +1086,35 @@ namespace SnapShot
                 int sep = (int)Math.Round(12 * s);
                 int w = pad * 2 + autoW + sep + btnW * 3 + gap * 2;
 
+                int barGap = (int)Math.Round(8 * s);
+                int margin = (int)Math.Round(8 * s);
+                int innerPad = (int)Math.Round(8 * s);
                 int x = selRect.Right - w;
-                if (x < monitorBounds.Left + 8) x = monitorBounds.Left + 8;
-                if (x + w > monitorBounds.Right - 8) x = monitorBounds.Right - w - 8;
-                int y = selRect.Bottom + (int)Math.Round(10 * s);
-                if (y + h > monitorBounds.Bottom - 8)
+                if (x < monitorBounds.Left + margin) x = monitorBounds.Left + margin;
+                if (x + w > monitorBounds.Right - margin) x = monitorBounds.Right - w - margin;
+
+                int belowSpace = (monitorBounds.Bottom - margin) - (selRect.Bottom + barGap);
+                int aboveSpace = (selRect.Top - barGap) - (monitorBounds.Top + margin);
+                int y;
+                if (belowSpace >= h)
                 {
-                    if (selRect.Top - h - 10 >= monitorBounds.Top + 8) y = selRect.Top - h - (int)Math.Round(10 * s);
-                    else y = monitorBounds.Bottom - h - (int)Math.Round(14 * s);
+                    // 1. 优先下方框外
+                    y = selRect.Bottom + barGap;
+                }
+                else if (aboveSpace >= h)
+                {
+                    // 2. 其次上方框外
+                    y = selRect.Top - h - barGap;
+                }
+                else
+                {
+                    // 3. 上下框外空间均不足，收进选区内部右下角（统一留白）
+                    int innerBottom = Math.Min(selRect.Bottom - innerPad, monitorBounds.Bottom - margin);
+                    int innerRight = Math.Min(selRect.Right - innerPad, monitorBounds.Right - margin);
+                    y = innerBottom - h;
+                    if (x + w > innerRight) x = innerRight - w;
+                    if (x < monitorBounds.Left + margin) x = monitorBounds.Left + margin;
+                    if (y < monitorBounds.Top + margin) y = monitorBounds.Top + margin;
                 }
 
                 Bounds = new Rectangle(x, y, w, h);
