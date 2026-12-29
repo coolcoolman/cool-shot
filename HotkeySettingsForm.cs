@@ -410,6 +410,7 @@ namespace SnapShot
             if (_logoBmp != null)
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.DrawImage(_logoBmp, r);
                 return;
             }

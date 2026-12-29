@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="logo.png" width="88" height="88" alt="Cool Snapshot Logo" />
+  <img src="docs/logo.png" width="88" height="88" alt="Cool Snapshot Logo" />
   <h1>Cool Snapshot</h1>
   <p>A lightweight, ultra-fast, zero-dependency native Windows screenshot tool with a clean dark UI</p>
   <p>
@@ -17,7 +17,7 @@
 
 ## Overview
 
-**Cool Snapshot** is a standalone native Windows desktop screenshot & screen-recording utility (~`410 KB` single `.exe`) built from scratch with a dark minimalist UI and a high-speed GDI `DIBSection` rendering pipeline. It compiles directly with the built-in `.NET Framework 4.x` `csc.exe` compiler—no NuGet packages or external runtimes required.
+**Cool Snapshot** is a standalone native Windows desktop screenshot & screen-recording utility (~`480 KB` single `.exe`) built from scratch with a dark minimalist UI and a high-speed GDI `DIBSection` rendering pipeline. It compiles directly with the built-in `.NET Framework 4.x` `csc.exe` compiler—no NuGet packages or external runtimes required.
 
 > Focused on ultra-responsive core screenshot workflows (**no OCR**). All source code and vector toolbar icons are original implementations with no proprietary third-party binaries.
 

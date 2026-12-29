@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="logo.png" width="88" height="88" alt="Cool Snapshot Logo" />
+  <img src="docs/logo.png" width="88" height="88" alt="Cool Snapshot Logo" />
   <h1>Cool Snapshot（截图工具）</h1>
   <p>轻量、极速、零第三方依赖的 Windows 原生深色风格截图工具</p>
   <p>
@@ -17,7 +17,7 @@
 
 ## 项目简介
 
-**Cool Snapshot（截图工具）** 是一个从零打造的独立 Windows 桌面截图与录屏工具（约 `410 KB` 单文件 `.exe`），采用深色极简视觉风格与原生 GDI `DIBSection` 高速渲染管线，内置 `.NET Framework 4.x` 系统编译器即可一键构建，无需任何第三方 NuGet 包或外部运行时。
+**Cool Snapshot（截图工具）** 是一个从零打造的独立 Windows 桌面截图与录屏工具（约 `480 KB` 单文件 `.exe`），采用深色极简视觉风格与原生 GDI `DIBSection` 高速渲染管线，内置 `.NET Framework 4.x` 系统编译器即可一键构建，无需任何第三方 NuGet 包或外部运行时。
 
 > 本项目聚焦流畅跟手的核心截图体验（**不包含 OCR 功能**），所有代码与矢量图标均为原创实现，不包含任何第三方私有二进制资源。
 
