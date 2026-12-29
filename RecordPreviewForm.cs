@@ -890,7 +890,7 @@ namespace SnapShot
             KeyPreview = true;
             TopMost = true;
             BackColor = BgColor;
-            Text = Lang.T("录屏预览 - 截图工具", "Recording Preview - Cool Snapshot");
+            Text = Lang.T("录屏预览 - 截图工具", "Recording Preview - Cool Shot");
             Icon = IconHelper.CreateAppIcon();
             ResumeLayout(false);
 
@@ -1149,7 +1149,7 @@ namespace SnapShot
                         catch (Exception ex)
                         {
                             MessageBox.Show(Lang.T("下载保存失败：\r\n", "Failed to save:\r\n") + ex.Message,
-                                Lang.T("截图工具", "Cool Snapshot"),
+                                Lang.T("截图工具", "Cool Shot"),
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     }
@@ -1287,7 +1287,7 @@ namespace SnapShot
                 g.DrawString(meta, _fontSub, mb, Sc(26) + tsz.Width, Sc(14));
             }
 
-            // 关闭按钮 ×
+            // 关闭按钮 ×（4× 超采样高清统一图标）
             if (_hoverId == "close")
             {
                 using (GraphicsPath cp = IconHelper.RoundedRect(_closeRect, Sc(5)))
@@ -1296,15 +1296,9 @@ namespace SnapShot
                     g.FillPath(cb, cp);
                 }
             }
-            using (Pen xp = new Pen(_hoverId == "close" ? Color.White : TextSub, Math.Max(1.6f, 1.6f * _s)))
-            {
-                xp.StartCap = LineCap.Round; xp.EndCap = LineCap.Round;
-                float cx = _closeRect.X + _closeRect.Width / 2f;
-                float cy = _closeRect.Y + _closeRect.Height / 2f;
-                float r = Sc(5);
-                g.DrawLine(xp, cx - r, cy - r, cx + r, cy + r);
-                g.DrawLine(xp, cx + r, cy - r, cx - r, cy + r);
-            }
+            IconHelper.DrawCrispIcon(g, "close_x",
+                _closeRect.X + _closeRect.Width / 2f, _closeRect.Y + _closeRect.Height / 2f,
+                Math.Max(18, Sc(18)), _hoverId == "close" ? Color.White : TextSub, _s);
 
             // 视频区背板与帧渲染
             using (SolidBrush vbg = new SolidBrush(VideoBgColor))
@@ -1336,27 +1330,10 @@ namespace SnapShot
             // MP4 播放条与进度条
             if (!_playBarRect.IsEmpty)
             {
-                float px = _playBtnRect.X + _playBtnRect.Width / 2f;
-                float py = _playBtnRect.Y + _playBtnRect.Height / 2f;
                 Color pc = (_hoverId == "play") ? Color.White : TextSub;
-                using (SolidBrush pb = new SolidBrush(pc))
-                {
-                    if (_isPlaying)
-                    {
-                        float bw = Sc(2.8f), bh = Sc(10), bgap = Sc(3.5f);
-                        g.FillRectangle(pb, px - bgap / 2f - bw, py - bh / 2f, bw, bh);
-                        g.FillRectangle(pb, px + bgap / 2f, py - bh / 2f, bw, bh);
-                    }
-                    else
-                    {
-                        g.FillPolygon(pb, new PointF[]
-                        {
-                            new PointF(px - Sc(3.5f), py - Sc(5.5f)),
-                            new PointF(px - Sc(3.5f), py + Sc(5.5f)),
-                            new PointF(px + Sc(5.5f), py)
-                        });
-                    }
-                }
+                IconHelper.DrawCrispIcon(g, _isPlaying ? "pause" : "play",
+                    _playBtnRect.X + _playBtnRect.Width / 2f, _playBtnRect.Y + _playBtnRect.Height / 2f,
+                    Math.Max(18, Sc(18)), pc, _s);
 
                 int th = Math.Max(3, Sc(4));
                 RectangleF track = new RectangleF(_seekTrackRect.X, _seekTrackRect.Y + (_seekTrackRect.Height - th) / 2f,
@@ -1421,24 +1398,8 @@ namespace SnapShot
             float gap = Sc(6);
             float startX = rect.X + (rect.Width - (iconW + gap + sz.Width)) / 2f;
             float cy = rect.Y + rect.Height / 2f;
-            using (Pen ip = new Pen(Color.White, Math.Max(1.5f, 1.5f * _s)))
-            {
-                ip.StartCap = LineCap.Round; ip.EndCap = LineCap.Round; ip.LineJoin = LineJoin.Round;
-                if (primary)
-                {
-                    float ix = startX + iconW / 2f;
-                    g.DrawLine(ip, ix, cy - Sc(5.5f), ix, cy + Sc(2.5f));
-                    g.DrawLine(ip, ix - Sc(3.5f), cy - Sc(0.8f), ix, cy + Sc(2.5f));
-                    g.DrawLine(ip, ix + Sc(3.5f), cy - Sc(0.8f), ix, cy + Sc(2.5f));
-                    g.DrawLine(ip, ix - Sc(5.5f), cy + Sc(5.5f), ix + Sc(5.5f), cy + Sc(5.5f));
-                }
-                else
-                {
-                    g.DrawRectangle(ip, startX + Sc(1.5f), cy - Sc(4.5f), Sc(7.5f), Sc(8.5f));
-                    g.DrawLine(ip, startX + Sc(4.5f), cy - Sc(6.5f), startX + Sc(11.5f), cy - Sc(6.5f));
-                    g.DrawLine(ip, startX + Sc(11.5f), cy - Sc(6.5f), startX + Sc(11.5f), cy + Sc(1.5f));
-                }
-            }
+            IconHelper.DrawCrispIcon(g, primary ? "download" : "copy",
+                startX + iconW / 2f, cy, Math.Max(18, Sc(18)), Color.White, _s);
             using (SolidBrush fg = new SolidBrush(Color.White))
             {
                 g.DrawString(text, _fontBtn, fg, startX + iconW + gap, rect.Y + (rect.Height - sz.Height) / 2f + 0.5f);

@@ -36,7 +36,7 @@ namespace SnapShot
             MoveTopBar
         }
 
-        private class TransparentTextBox : TextBox
+        internal class TransparentTextBox : TextBox
         {
             public Action<IntPtr, Rectangle> PaintBackgroundCallback;
             private Color _caretColor = Color.FromArgb(245, 78, 92);
@@ -53,6 +53,51 @@ namespace SnapShot
             private IntPtr _savedCaretOld = IntPtr.Zero;
             private Size _savedCaretSize = Size.Empty;
             private bool _hasSavedCaret = false;
+            private IntPtr _crispHFont = IntPtr.Zero;
+            private int _crispFontPx = -1;
+            private bool _settingCrispFont = false;
+            private AnnotationItem.GdiTextMetrics _cachedMetrics;
+
+            /// <summary>
+            /// 应用与失焦/保存态完全同源的 GDI ANTIALIASED_QUALITY(4) 灰阶字体，
+            /// 彻底消除聚焦编辑态 ↔ 失焦态 ↔ 保存态之间的粗细、位置与 ClearType 彩边抖动。
+            /// </summary>
+            public void ApplyCrispFont(float fontSizePx, bool force = false)
+            {
+                if (!IsHandleCreated || IsDisposed) return;
+                int px = Math.Max(8, Math.Min(144, (int)Math.Round(fontSizePx)));
+                if (!force && _crispHFont != IntPtr.Zero && _crispFontPx == px)
+                {
+                    return;
+                }
+                IntPtr newFont = (_crispFontPx == px && _crispHFont != IntPtr.Zero)
+                    ? _crispHFont
+                    : NativeMethods.CreateFont(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0,
+                        NativeMethods.ANTIALIASED_QUALITY, 0, "Microsoft YaHei UI");
+                if (newFont == IntPtr.Zero) return;
+                _settingCrispFont = true;
+                try
+                {
+                    NativeMethods.SendMessage(Handle, NativeMethods.WM_SETFONT, newFont, new IntPtr(1));
+                }
+                finally
+                {
+                    _settingCrispFont = false;
+                }
+                if (newFont != _crispHFont)
+                {
+                    if (_crispHFont != IntPtr.Zero) NativeMethods.DeleteObject(_crispHFont);
+                    _crispHFont = newFont;
+                }
+                _crispFontPx = px;
+                _cachedMetrics = AnnotationItem.MeasureGdiText("H", "Microsoft YaHei UI", px);
+                LockFormattingRect();
+            }
+
+            public void ApplyCrispFont(float fontSizePx)
+            {
+                ApplyCrispFont(fontSizePx, false);
+            }
 
             public TransparentTextBox()
             {
@@ -84,6 +129,7 @@ namespace SnapShot
             public void ResetCaretBlink()
             {
                 _caretVisible = true;
+                if (IsDisposed || Disposing || _caretTimer == null) return;
                 _caretTimer.Stop();
                 if (Visible && IsHandleCreated)
                 {
@@ -94,8 +140,9 @@ namespace SnapShot
 
             public void StopCaretBlink()
             {
-                _caretTimer.Stop();
-                if (IsHandleCreated && _hasSavedCaret)
+                _caretVisible = false;
+                if (_caretTimer != null) _caretTimer.Stop();
+                if (!IsDisposed && IsHandleCreated && _hasSavedCaret)
                 {
                     IntPtr hdc = NativeMethods.GetDC(Handle);
                     try { RestoreSavedCaret(hdc); }
@@ -103,7 +150,7 @@ namespace SnapShot
                 }
                 _hasSavedCaret = false;
                 _lastCaretRect = Rectangle.Empty;
-                if (IsHandleCreated)
+                if (!IsDisposed && IsHandleCreated)
                 {
                     NativeMethods.HideCaret(Handle);
                 }
@@ -156,52 +203,53 @@ namespace SnapShot
 
             private Rectangle ComputeCaretRect()
             {
-                int ch = Math.Max(10, Math.Min(Height - 2, (int)Math.Round(Font.Size * 1.02f)));
-                int cx = Math.Max(0, (Width - _caretWidth) / 2);
-                int cy = Math.Max(0, (Height - ch) / 2);
+                int px = _crispFontPx > 0 ? _crispFontPx : Math.Max(8, (int)Math.Round(Font.Size));
+                AnnotationItem.GdiTextMetrics gm = _cachedMetrics.LineHeight > 0
+                    ? _cachedMetrics
+                    : AnnotationItem.MeasureGdiText("H", "Microsoft YaHei UI", px);
+                int lineH = Math.Max(10, gm.LineHeight);
+                int ch = Math.Max(10, Math.Min(Math.Max(10, Height - 2), Math.Min(lineH - 2, (int)Math.Round(px * 1.05f))));
+                // 视觉字形顶部约在 InternalLeading - 1 附近，与中英文数字重心精准对齐
+                int lineOffsetY = Math.Max(0, Math.Min(lineH - ch, (lineH - ch + Math.Max(0, gm.InternalLeading - 4)) / 2));
 
                 if (string.IsNullOrEmpty(Text))
                 {
-                    return new Rectangle(cx, cy, _caretWidth, ch);
+                    int emptyX = Math.Max(0, (Width - _caretWidth) / 2);
+                    int emptyY = Math.Max(0, Math.Min(Height - ch, lineOffsetY));
+                    return new Rectangle(emptyX, emptyY, _caretWidth, ch);
                 }
 
-                int lineH = Math.Max(10, Font.Height);
-                NativeMethods.POINT pt;
-                if (Focused && NativeMethods.GetCaretPos(out pt) && pt.X >= 0 && pt.Y >= 0)
-                {
-                    cx = Math.Max(0, Math.Min(Width - _caretWidth, pt.X));
-                    int lineIdxByPt = pt.Y / lineH;
-                    cy = Math.Max(0, Math.Min(Height - ch, lineIdxByPt * lineH + (lineH - ch) / 2));
-                    return new Rectangle(cx, cy, _caretWidth, ch);
-                }
-
-                int sel = Math.Max(0, Math.Min(Text.Length, SelectionStart));
-                string before = Text.Substring(0, sel);
-                int lineStart = before.LastIndexOf('\n') + 1;
-                string currLine = before.Substring(lineStart);
+                string raw = Text;
+                int sel = Math.Max(0, Math.Min(raw.Length, SelectionStart));
+                string before = raw.Substring(0, sel).Replace("\r\n", "\n").Replace('\r', '\n');
+                int lastNl = before.LastIndexOf('\n');
+                string currLine = lastNl >= 0 ? before.Substring(lastNl + 1) : before;
                 int lineIdx = 0;
-                for (int i = 0; i < lineStart; i++)
+                for (int i = 0; i < before.Length; i++)
                 {
                     if (before[i] == '\n') lineIdx++;
                 }
+
+                int cx;
+                NativeMethods.POINT pt;
+                if (Focused && NativeMethods.GetCaretPos(out pt) && pt.X >= 0 && pt.Y >= 0 && pt.X <= Width)
+                {
+                    cx = Math.Max(0, Math.Min(Math.Max(0, Width - _caretWidth), pt.X));
+                    int lineIdxByPt = lineH > 0 ? Math.Max(0, pt.Y / lineH) : lineIdx;
+                    int cyByPt = Math.Max(0, Math.Min(Math.Max(0, Height - ch), lineIdxByPt * lineH + lineOffsetY));
+                    return new Rectangle(cx, cyByPt, _caretWidth, ch);
+                }
+
                 if (!string.IsNullOrEmpty(currLine))
                 {
-                    Size sz = AnnotationItem.MeasureTightTextSize(currLine, Font);
-                    cx = Math.Max(0, Math.Min(Width - _caretWidth, sz.Width));
+                    int pw = AnnotationItem.MeasureGdiLinePrefixWidth(currLine, px);
+                    cx = Math.Max(0, Math.Min(Math.Max(0, Width - _caretWidth), pw));
                 }
                 else
                 {
                     cx = 1;
                 }
-                // 单行直接相对整个框垂直居中，多行按行内垂直居中
-                if (!Text.Contains("\n"))
-                {
-                    cy = Math.Max(0, (Height - ch) / 2);
-                }
-                else
-                {
-                    cy = Math.Max(0, Math.Min(Height - ch, lineIdx * lineH + (lineH - ch) / 2));
-                }
+                int cy = Math.Max(0, Math.Min(Math.Max(0, Height - ch), lineIdx * lineH + lineOffsetY));
                 return new Rectangle(cx, cy, _caretWidth, ch);
             }
 
@@ -351,7 +399,25 @@ namespace SnapShot
                 }
                 else if (m.Msg == 0x0030 || m.Msg == 0x0005 || m.Msg == 0x0200 || m.Msg == 0x0201 || m.Msg == 0x0202)
                 {
-                    if (m.Msg == 0x0030 || m.Msg == 0x0005)
+                    if (m.Msg == 0x0030)
+                    {
+                        _hasSavedCaret = false;
+                        // 防止 WinForms 修改 Font 属性时把已应用的 AA4 灰阶字体覆盖回 ClearType
+                        if (!_settingCrispFont && _crispHFont != IntPtr.Zero && m.WParam != _crispHFont)
+                        {
+                            _settingCrispFont = true;
+                            try
+                            {
+                                NativeMethods.SendMessage(Handle, NativeMethods.WM_SETFONT, _crispHFont, new IntPtr(1));
+                            }
+                            finally
+                            {
+                                _settingCrispFont = false;
+                            }
+                        }
+                        LockFormattingRect();
+                    }
+                    else if (m.Msg == 0x0005)
                     {
                         _hasSavedCaret = false;
                         LockFormattingRect();
@@ -399,11 +465,18 @@ namespace SnapShot
             {
                 if (disposing && _caretTimer != null)
                 {
-                    _caretTimer.Stop();
-                    _caretTimer.Dispose();
+                    Timer t = _caretTimer;
                     _caretTimer = null;
+                    t.Stop();
+                    t.Dispose();
                 }
+                _caretVisible = false;
                 ReleaseSavedCaretBuffer();
+                if (_crispHFont != IntPtr.Zero)
+                {
+                    NativeMethods.DeleteObject(_crispHFont);
+                    _crispHFont = IntPtr.Zero;
+                }
                 base.Dispose(disposing);
             }
         }
@@ -513,7 +586,7 @@ namespace SnapShot
         private float _fontSizeVal = 20f;     // 12 ~ 48 逻辑像素
         private float _mosaicSizeVal = 12f;   // 4 ~ 24 逻辑像素
 
-        private static readonly Color[] Palette = new Color[]
+        internal static readonly Color[] Palette = new Color[]
         {
             Color.FromArgb(245, 78, 92),   // 珊瑚红
             Color.FromArgb(255, 169, 44),  // 暖橙
@@ -526,18 +599,18 @@ namespace SnapShot
         };
 
         // QQNT 深色极简视觉规范配色
-        private static readonly Color QqBlue = Color.FromArgb(0, 153, 255);              // #0099FF
-        private static readonly Color QqGreen = Color.FromArgb(34, 197, 94);             // #22C55E 完成 ✓
-        private static readonly Color QqRed = Color.FromArgb(242, 80, 86);               // #F25056 取消 ×
-        private static readonly Color PanelBgColor = Color.FromArgb(242, 48, 49, 53);    // #303135
-        private static readonly Color PanelBorderColor = Color.FromArgb(34, 255, 255, 255);
-        private static readonly Color IconColor = Color.FromArgb(232, 234, 238);
-        private static readonly Color IconDisabledColor = Color.FromArgb(110, 113, 120);
-        private static readonly Color HoverBtnBgColor = Color.FromArgb(32, 255, 255, 255);
-        private static readonly Color ActiveBtnBgColor = Color.FromArgb(52, 255, 255, 255);
-        private static readonly Color SepColor = Color.FromArgb(38, 255, 255, 255);
+        internal static readonly Color QqBlue = Color.FromArgb(0, 153, 255);              // #0099FF
+        internal static readonly Color QqGreen = Color.FromArgb(34, 197, 94);             // #22C55E 完成 ✓
+        internal static readonly Color QqRed = Color.FromArgb(242, 80, 86);               // #F25056 取消 ×
+        internal static readonly Color PanelBgColor = Color.FromArgb(242, 48, 49, 53);    // #303135
+        internal static readonly Color PanelBorderColor = Color.FromArgb(34, 255, 255, 255);
+        internal static readonly Color IconColor = Color.FromArgb(232, 234, 238);
+        internal static readonly Color IconDisabledColor = Color.FromArgb(110, 113, 120);
+        internal static readonly Color HoverBtnBgColor = Color.FromArgb(32, 255, 255, 255);
+        internal static readonly Color ActiveBtnBgColor = Color.FromArgb(52, 255, 255, 255);
+        internal static readonly Color SepColor = Color.FromArgb(38, 255, 255, 255);
         private static readonly Color MagBgColor = Color.FromArgb(244, 34, 36, 40);
-        private static readonly Color TrackBgColor = Color.FromArgb(92, 255, 255, 255);
+        internal static readonly Color TrackBgColor = Color.FromArgb(92, 255, 255, 255);
 
         // 工具栏布局
         private readonly List<ToolbarBtn> _toolbarButtons = new List<ToolbarBtn>();
@@ -695,7 +768,7 @@ namespace SnapShot
             AutoScaleMode = AutoScaleMode.None;
             Cursor = Cursors.Default;
             BackColor = Color.Black;
-            Text = Lang.T("截图工具", "Cool Snapshot");
+            Text = Lang.T("截图工具", "Cool Shot");
             ResumeLayout(false);
 
             SetStyle(ControlStyles.AllPaintingInWmPaint |
@@ -1089,7 +1162,7 @@ namespace SnapShot
             AddToolBtn("text", Lang.T("文字", "Text"), DrawTool.Text);
             AddToolBtn("mosaic", Lang.T("马赛克", "Mosaic"), DrawTool.Mosaic);
             AddSep();
-            AddActionBtn("pin", Lang.T("贴图 (Ctrl+T)", "Pin (Ctrl+T)"));
+            AddActionBtn("pin", Lang.T("钉在桌面 (Ctrl+T)", "Pin to desktop (Ctrl+T)"));
             AddActionBtn("longcap", Lang.T("长截图", "Long Capture"));
             AddSep();
             AddActionBtn("undo", Lang.T("撤销 (Ctrl+Z)", "Undo (Ctrl+Z)"));
@@ -1171,21 +1244,21 @@ namespace SnapShot
         {
             Rectangle safe = GetSafeTextArea();
             float minPx = Math.Max(8f, 10f * _s);
-            string sample = string.IsNullOrEmpty(text) ? "" : text;
+            string sample = AnnotationItem.NormalizeToModelText(text);
+            int caretW = Math.Max(2, Sc(1.5f));
+            int padRight = Math.Max(Sc(4), caretW + Sc(2));
             Size measured;
 
             while (true)
             {
+                AnnotationItem.GdiTextMetrics gm = AnnotationItem.MeasureGdiText(sample, "Microsoft YaHei UI", fontSizePx);
                 if (string.IsNullOrEmpty(sample))
                 {
-                    int caretW = Math.Max(2, Sc(1.5f));
-                    measured = new Size(caretW + Sc(4), (int)Math.Ceiling(fontSizePx * 1.25f));
+                    measured = new Size(caretW + Sc(4), gm.LineHeight);
                 }
                 else
                 {
-                    Font f = GetCachedFont(fontSizePx);
-                    Size raw = AnnotationItem.MeasureTightTextSize(sample, f);
-                    measured = new Size(Math.Max(6, raw.Width), Math.Max((int)Math.Ceiling(fontSizePx * 1.25f), raw.Height));
+                    measured = new Size(Math.Max(6, gm.Width + padRight), gm.Height);
                 }
                 if ((measured.Width <= safe.Width && measured.Height <= safe.Height) || fontSizePx <= minPx)
                     break;
@@ -1231,12 +1304,14 @@ namespace SnapShot
                     }
                     if (_textBox.Location != _textLocation) _textBox.Location = _textLocation;
                     if (_textBox.Size != sz) _textBox.Size = sz;
+                    _textBox.ApplyCrispFont(fpx, true);
                     _textBox.LockFormattingRect();
                     _textBox.SelectionStart = Math.Min(savedSel, _textBox.Text.Length);
                     _textBox.UpdateCaretAppearance(_drawColor, Math.Max(2, Sc(1.5f)), (int)Math.Ceiling(fpx * 1.18f));
+                    int padL = Sc(4);
                     _editingTextFrame = Rectangle.FromLTRB(
-                        _textBox.Left - Sc(4), _textBox.Top - Sc(3),
-                        _textBox.Right + Sc(4), _textBox.Bottom + Sc(1));
+                        _textBox.Left - padL, _textBox.Top - Sc(2),
+                        _textBox.Right, _textBox.Bottom + Sc(2));
                     FlushDirty(new Rectangle[] { ExpandRect(oldFrame, 10), ExpandRect(_editingTextFrame, 10), ExpandRect(_propBarRect, Sc(10)) });
                     _textBox.Invalidate();
                     _textBox.Update();
@@ -2067,12 +2142,13 @@ namespace SnapShot
 
         private RectangleF GetTextFrameForItem(AnnotationItem item)
         {
-            // 左右对称 + 上下视觉居中内边距（抵消微软雅黑字形略偏上的视觉重心）
-            int padX = Sc(4);
-            int padTop = Sc(3);
-            int padBottom = Sc(1);
+            // 左右严格对称（padRight 同时容纳末尾光标与 2px 余量），上下与编辑态框体 100% 一致
+            int padLeft = Sc(4);
+            int padRight = Math.Max(Sc(4), Math.Max(2, Sc(1.5f)) + Sc(2));
+            int padTop = Sc(2);
+            int padBottom = Sc(2);
             RectangleF b = item.GetTextBounds(_gBack);
-            return RectangleF.FromLTRB(b.Left - padX, b.Top - padTop, b.Right + padX, b.Bottom + padBottom);
+            return RectangleF.FromLTRB(b.Left - padLeft, b.Top - padTop, b.Right + padRight, b.Bottom + padBottom);
         }
 
         private RectangleF[] GetSelectedAnnHandles()
@@ -2805,17 +2881,11 @@ namespace SnapShot
             int ox = magR.X;
             int oy = magR.Y;
 
-            // 外层柔和阴影
-            using (GraphicsPath sp = IconHelper.RoundedRect(new RectangleF(ox, oy + Sc(3), boxW, magR.Height), Sc(7)))
-            {
-                g.FillPath(_brushShadow, sp);
-            }
-
-            // 整体深色圆角卡片
+            // 整体深色平滑圆角卡片（无阴影）
             GraphicsPath cardPath = IconHelper.RoundedRect(new RectangleF(ox, oy, boxW, magR.Height), Sc(7));
             try
             {
-                g.FillPath(_brushMagBg, cardPath);
+                IconHelper.DrawCrispRoundedPanel(g, new Rectangle(ox, oy, boxW, magR.Height), Sc(7), Color.FromArgb(245, 28, 29, 34), Color.Transparent);
 
                 GraphicsState clipSt = g.Save();
                 g.SetClip(cardPath);
@@ -2871,16 +2941,7 @@ namespace SnapShot
 
         private void DrawToolbar(Graphics g)
         {
-            using (GraphicsPath sp = IconHelper.RoundedRect(
-                new RectangleF(_toolbarRect.X, _toolbarRect.Y + Sc(3), _toolbarRect.Width, _toolbarRect.Height), Sc(7)))
-            {
-                g.FillPath(_brushShadow, sp);
-            }
-            using (GraphicsPath bp = IconHelper.RoundedRect(_toolbarRect, Sc(7)))
-            {
-                g.FillPath(_brushPanelBg, bp);
-                g.DrawPath(_penPanelBorder, bp);
-            }
+            IconHelper.DrawCrispRoundedPanel(g, _toolbarRect, Sc(7), PanelBgColor, PanelBorderColor);
 
             // 左侧可拖动抓手图标（悬停/拖动时高亮提示）
             if (_hoverGrip || _dragHandle == DragHandle.MoveToolbar)
@@ -2942,16 +3003,7 @@ namespace SnapShot
 
         private void DrawPropBar(Graphics g)
         {
-            using (GraphicsPath sp = IconHelper.RoundedRect(
-                new RectangleF(_propBarRect.X, _propBarRect.Y + Sc(3), _propBarRect.Width, _propBarRect.Height), Sc(7)))
-            {
-                g.FillPath(_brushShadow, sp);
-            }
-            using (GraphicsPath bp = IconHelper.RoundedRect(_propBarRect, Sc(7)))
-            {
-                g.FillPath(_brushPanelBg, bp);
-                g.DrawPath(_penPanelBorder, bp);
-            }
+            IconHelper.DrawCrispRoundedPanel(g, _propBarRect, Sc(7), PanelBgColor, PanelBorderColor);
 
             float minV, maxV; string lbl;
             GetCurrentToolRange(out minV, out maxV, out lbl);
@@ -3028,152 +3080,12 @@ namespace SnapShot
 
         private void DrawToolbarIcon(Graphics g, string id, Rectangle b, Color c)
         {
-            float cx = b.X + b.Width / 2f;
-            float cy = b.Y + b.Height / 2f;
-            float u = 7.6f * _s;
-            float pw = Math.Max(1.6f, 1.5f * _s);
+            DrawToolbarIconShared(g, id, b, c, _s);
+        }
 
-            using (Pen p = new Pen(c, pw))
-            using (SolidBrush br = new SolidBrush(c))
-            {
-                p.StartCap = LineCap.Round;
-                p.EndCap = LineCap.Round;
-                p.LineJoin = LineJoin.Round;
-
-                switch (id)
-                {
-                    case "rect":
-                        using (GraphicsPath rp = IconHelper.RoundedRect(
-                            new RectangleF(cx - u, cy - u * 0.78f, u * 2f, u * 1.56f), Sc(2)))
-                        {
-                            g.DrawPath(p, rp);
-                        }
-                        break;
-
-                    case "ellipse":
-                        g.DrawEllipse(p, cx - u, cy - u * 0.80f, u * 2f, u * 1.60f);
-                        break;
-
-                    case "arrow":
-                        // 对齐 QQNT 简洁 45° 斜线箭头 ↗
-                        g.DrawLine(p, cx - u * 0.82f, cy + u * 0.82f, cx + u * 0.78f, cy - u * 0.78f);
-                        g.DrawLine(p, cx + u * 0.82f, cy - u * 0.82f, cx - u * 0.05f, cy - u * 0.82f);
-                        g.DrawLine(p, cx + u * 0.82f, cy - u * 0.82f, cx + u * 0.82f, cy + u * 0.05f);
-                        break;
-
-                    case "brush":
-                        // 对齐 QQNT 斜向画笔/铅笔轮廓
-                        g.DrawLine(p, cx - u * 0.72f, cy + u * 0.82f, cx + u * 0.42f, cy + u * 0.82f);
-                        PointF[] penBody = new PointF[]
-                        {
-                            new PointF(cx - u * 0.72f, cy + u * 0.78f),
-                            new PointF(cx - u * 0.62f, cy + u * 0.25f),
-                            new PointF(cx + u * 0.36f, cy - u * 0.78f),
-                            new PointF(cx + u * 0.78f, cy - u * 0.36f),
-                            new PointF(cx - u * 0.20f, cy + u * 0.67f)
-                        };
-                        g.DrawPolygon(p, penBody);
-                        break;
-
-                    case "text":
-                        using (Font tf = new Font("Microsoft YaHei UI", 17.5f * _s, FontStyle.Regular, GraphicsUnit.Pixel))
-                        {
-                            SizeF sz = g.MeasureString("A", tf);
-                            g.DrawString("A", tf, br, cx - sz.Width / 2f, cy - sz.Height / 2f + 0.5f);
-                        }
-                        break;
-
-                    case "mosaic":
-                        {
-                            float sz = u * 0.86f;
-                            float sx = cx - sz;
-                            float sy = cy - sz;
-                            using (GraphicsPath mp = IconHelper.RoundedRect(new RectangleF(sx, sy, sz * 2f, sz * 2f), Sc(2)))
-                            {
-                                GraphicsState mst = g.Save();
-                                g.SetClip(mp);
-                                g.FillRectangle(br, sx, sy, sz, sz);
-                                g.FillRectangle(br, sx + sz, sy + sz, sz, sz);
-                                g.Restore(mst);
-                                g.DrawPath(p, mp);
-                            }
-                        }
-                        break;
-
-                    case "pin":
-                        // QQNT 精致竖向图钉
-                        g.DrawLine(p, cx - u * 0.48f, cy - u * 0.78f, cx + u * 0.48f, cy - u * 0.78f);
-                        g.DrawLine(p, cx - u * 0.35f, cy - u * 0.78f, cx - u * 0.46f, cy + u * 0.14f);
-                        g.DrawLine(p, cx + u * 0.35f, cy - u * 0.78f, cx + u * 0.46f, cy + u * 0.14f);
-                        g.DrawLine(p, cx - u * 0.74f, cy + u * 0.14f, cx + u * 0.74f, cy + u * 0.14f);
-                        g.DrawLine(p, cx, cy + u * 0.14f, cx, cy + u * 0.90f);
-                        break;
-
-                    case "longcap":
-                        // 参考 QQNT 精致长截图剪刀图标 ✂（双圆环手柄 + 交叉锐利刀刃）
-                        {
-                            float ringD = u * 0.68f;
-                            // 左下与右下两个对称小圆环手柄
-                            g.DrawEllipse(p, cx - u * 0.80f, cy + u * 0.16f, ringD, ringD);
-                            g.DrawEllipse(p, cx + u * 0.12f, cy + u * 0.16f, ringD, ringD);
-                            // 交叉向上延伸的两片剪刀刃
-                            g.DrawLine(p, cx - u * 0.22f, cy + u * 0.22f, cx + u * 0.66f, cy - u * 0.82f);
-                            g.DrawLine(p, cx + u * 0.22f, cy + u * 0.22f, cx - u * 0.66f, cy - u * 0.82f);
-                            // 中心铰链小点（精确位于两片刀刃交叉点 cy - u * 0.04f）
-                            float pd = Math.Max(1.8f, 1.8f * _s);
-                            g.FillEllipse(br, cx - pd / 2f, cy - u * 0.04f - pd / 2f, pd, pd);
-                        }
-                        break;
-
-                    case "undo":
-                        g.DrawArc(p, cx - u * 0.65f, cy - u * 0.28f, u * 1.45f, u * 1.15f, 270, 180);
-                        g.DrawLine(p, cx - u * 0.65f, cy - u * 0.28f, cx + u * 0.12f, cy - u * 0.28f);
-                        g.DrawLine(p, cx - u * 0.68f, cy - u * 0.28f, cx - u * 0.22f, cy - u * 0.74f);
-                        g.DrawLine(p, cx - u * 0.68f, cy - u * 0.28f, cx - u * 0.22f, cy + u * 0.18f);
-                        break;
-
-                    case "redo":
-                        g.DrawArc(p, cx - u * 0.80f, cy - u * 0.28f, u * 1.45f, u * 1.15f, 90, 180);
-                        g.DrawLine(p, cx + u * 0.65f, cy - u * 0.28f, cx - u * 0.12f, cy - u * 0.28f);
-                        g.DrawLine(p, cx + u * 0.68f, cy - u * 0.28f, cx + u * 0.22f, cy - u * 0.74f);
-                        g.DrawLine(p, cx + u * 0.68f, cy - u * 0.28f, cx + u * 0.22f, cy + u * 0.18f);
-                        break;
-
-                    case "save":
-                        g.DrawLine(p, cx, cy - u * 0.82f, cx, cy + u * 0.36f);
-                        g.DrawLine(p, cx - u * 0.48f, cy - u * 0.12f, cx, cy + u * 0.36f);
-                        g.DrawLine(p, cx + u * 0.48f, cy - u * 0.12f, cx, cy + u * 0.36f);
-                        g.DrawLine(p, cx - u * 0.80f, cy + u * 0.80f, cx + u * 0.80f, cy + u * 0.80f);
-                        g.DrawLine(p, cx - u * 0.80f, cy + u * 0.38f, cx - u * 0.80f, cy + u * 0.80f);
-                        g.DrawLine(p, cx + u * 0.80f, cy + u * 0.38f, cx + u * 0.80f, cy + u * 0.80f);
-                        break;
-
-                    case "cancel":
-                        using (Pen cp = new Pen(c, Math.Max(1.8f, 1.8f * _s)))
-                        {
-                            cp.StartCap = LineCap.Round;
-                            cp.EndCap = LineCap.Round;
-                            g.DrawLine(cp, cx - u * 0.70f, cy - u * 0.70f, cx + u * 0.70f, cy + u * 0.70f);
-                            g.DrawLine(cp, cx + u * 0.70f, cy - u * 0.70f, cx - u * 0.70f, cy + u * 0.70f);
-                        }
-                        break;
-
-                    case "ok":
-                        using (Pen okp = new Pen(c, Math.Max(2.0f, 2.0f * _s)))
-                        {
-                            okp.StartCap = LineCap.Round;
-                            okp.EndCap = LineCap.Round;
-                            okp.LineJoin = LineJoin.Round;
-                            g.DrawLines(okp, new PointF[]
-                            {
-                                new PointF(cx - u * 0.82f, cy + u * 0.06f),
-                                new PointF(cx - u * 0.22f, cy + u * 0.66f),
-                                new PointF(cx + u * 0.88f, cy - u * 0.58f)
-                            });
-                        }
-                        break;
-                }
-            }
+        internal static void DrawToolbarIconShared(Graphics g, string id, Rectangle b, Color c, float s)
+        {
+            IconHelper.DrawCrispIcon(g, id, b, c, s);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
@@ -4007,8 +3919,8 @@ namespace SnapShot
                 _currentEditFontSizePx = (float)Math.Round(old.FontSize);
                 _fontSizeVal = Math.Max(12f, Math.Min(48f, (float)Math.Round(_currentEditFontSizePx / _s)));
                 _textBox.Font = GetCachedFont(_currentEditFontSizePx);
-                _textBox.Text = old.Text;
-                _origEditText = old.Text;
+                _textBox.Text = AnnotationItem.NormalizeToEditText(old.Text);
+                _origEditText = AnnotationItem.NormalizeToModelText(old.Text);
                 _origEditColor = old.Color;
                 _origEditFontSizePx = _currentEditFontSizePx;
                 _origEditLoc = Point.Round(old.Start);
@@ -4030,21 +3942,37 @@ namespace SnapShot
 
             _textBox.ForeColor = _drawColor;
             _textBox.Location = _textLocation;
-            _textBox.UpdateCaretAppearance(_drawColor, Math.Max(2, Sc(1.5f)), (int)Math.Ceiling(_currentEditFontSizePx * 1.18f));
-            ResizeTextBoxToFit();
             _textBox.Visible = true;
+            _textBox.ApplyCrispFont(_currentEditFontSizePx, true);
+            ResizeTextBoxToFit();
+            _textBox.UpdateCaretAppearance(_drawColor, Math.Max(2, Sc(1.5f)), (int)Math.Ceiling(_currentEditFontSizePx * 1.18f));
             _textBox.BringToFront();
             _textBox.LockFormattingRect();
             _textBox.SelectionStart = _textBox.Text.Length;
             _isEditingText = true;
-            _editingTextFrame = Rectangle.FromLTRB(
-                _textBox.Left - Sc(4), _textBox.Top - Sc(3),
-                _textBox.Right + Sc(4), _textBox.Bottom + Sc(1));
+            _editingTextFrame = ComputeEditingTextFrame();
             FlushDirty(new Rectangle[] { ExpandRect(_editingTextFrame, 10), ExpandRect(_propBarRect, Sc(10)) });
             _textBox.Focus();
             _textBox.ApplyCustomCaret();
             _textBox.Invalidate();
             _textBox.Update();
+        }
+
+        private Rectangle ComputeEditingTextFrame()
+        {
+            int padL = Sc(4);
+            int padT = Sc(2);
+            int padB = Sc(2);
+            if (string.IsNullOrEmpty(_textBox.Text))
+            {
+                int emptyPad = Sc(2);
+                return Rectangle.FromLTRB(
+                    _textBox.Left - emptyPad, _textBox.Top - padT,
+                    _textBox.Right + emptyPad, _textBox.Bottom + padB);
+            }
+            return Rectangle.FromLTRB(
+                _textBox.Left - padL, _textBox.Top - padT,
+                _textBox.Right, _textBox.Bottom + padB);
         }
 
         private void ResizeTextBoxToFit()
@@ -4053,18 +3981,23 @@ namespace SnapShot
             float fpx = _currentEditFontSizePx;
             Point loc = _textLocation;
             Size sz = ClampTextSizeAndLocation(_textBox.Text, ref fpx, ref loc);
-            _currentEditFontSizePx = (float)Math.Round(fpx);
+            float roundedFpx = (float)Math.Round(fpx);
+            bool fontChanged = Math.Abs(roundedFpx - _currentEditFontSizePx) >= 0.5f;
+            _currentEditFontSizePx = roundedFpx;
             _textLocation = loc;
 
             Rectangle oldFrame = _editingTextFrame;
+            if (fontChanged)
+            {
+                _textBox.Font = GetCachedFont(_currentEditFontSizePx);
+                _textBox.ApplyCrispFont(_currentEditFontSizePx, true);
+            }
             if (_textBox.Location != _textLocation) _textBox.Location = _textLocation;
             if (_textBox.Size != sz) _textBox.Size = sz;
             _textBox.LockFormattingRect();
             if (_isEditingText)
             {
-                _editingTextFrame = Rectangle.FromLTRB(
-                    _textBox.Left - Sc(4), _textBox.Top - Sc(3),
-                    _textBox.Right + Sc(4), _textBox.Bottom + Sc(1));
+                _editingTextFrame = ComputeEditingTextFrame();
                 FlushDirty(new Rectangle[] { ExpandRect(oldFrame, 10), ExpandRect(_editingTextFrame, 10) });
             }
         }
@@ -4079,7 +4012,7 @@ namespace SnapShot
         private void CommitTextBox()
         {
             if (!_isEditingText) return;
-            string txt = _textBox.Text;
+            string txt = AnnotationItem.NormalizeToModelText(_textBox.Text);
             int editIdx = _editingTextIndex;
             Rectangle oldFrame = _editingTextFrame;
             _textBox.Visible = false;
@@ -4204,6 +4137,25 @@ namespace SnapShot
                 using (Bitmap rawCrop = new Bitmap(_selRect.Width, _selRect.Height, PixelFormat.Format32bppRgb))
                 {
                     CopyLightRectToBitmap(rawCrop, _selRect, PixelFormat.Format32bppRgb);
+                    // 先在不透明直角画布上完成全部标注（Text 直接走 LockBits + GDI AA4 真实背景混色，零暗边零彩边）
+                    using (Graphics gr = Graphics.FromImage(rawCrop))
+                    {
+                        gr.SmoothingMode = SmoothingMode.AntiAlias;
+                        for (int i = 0; i < _annotations.Count; i++)
+                        {
+                            if (_annotations[i].Tool != DrawTool.Text)
+                                _annotations[i].Render(gr, -_selRect.X, -_selRect.Y, _mosaicBmp);
+                        }
+                    }
+                    for (int i = 0; i < _annotations.Count; i++)
+                    {
+                        AnnotationItem it = _annotations[i];
+                        if (it.Tool == DrawTool.Text && !string.IsNullOrEmpty(it.Text))
+                        {
+                            AnnotationItem.DrawTextCrispToBitmap(rawCrop, it.Text, "Microsoft YaHei UI",
+                                it.FontSize, (int)Math.Round(it.Start.X - _selRect.X), (int)Math.Round(it.Start.Y - _selRect.Y), it.Color);
+                        }
+                    }
                     if (_cornerRadius > 0)
                     {
                         using (GraphicsPath cp = IconHelper.RoundedRect(
@@ -4211,15 +4163,11 @@ namespace SnapShot
                         {
                             g.SetClip(cp);
                             g.DrawImageUnscaled(rawCrop, 0, 0);
-                            for (int i = 0; i < _annotations.Count; i++)
-                                _annotations[i].Render(g, -_selRect.X, -_selRect.Y, _mosaicBmp);
                         }
                     }
                     else
                     {
                         g.DrawImageUnscaled(rawCrop, 0, 0);
-                        for (int i = 0; i < _annotations.Count; i++)
-                            _annotations[i].Render(g, -_selRect.X, -_selRect.Y, _mosaicBmp);
                     }
                 }
             }
@@ -4472,13 +4420,9 @@ namespace SnapShot
                 Bounds = new Rectangle(x, y, w, h);
                 TopMost = true;
                 ShowInTaskbar = false;
-                DoubleBuffered = true;
+                DoubleBuffered = false;
                 KeyPreview = true;
                 BackColor = Color.FromArgb(34, 35, 40);
-                using (GraphicsPath gp = IconHelper.RoundedRect(new RectangleF(0, 0, w, h), 8 * _s))
-                {
-                    Region = new Region(gp);
-                }
             }
 
             protected override CreateParams CreateParams
@@ -4486,9 +4430,23 @@ namespace SnapShot
                 get
                 {
                     CreateParams cp = base.CreateParams;
-                    cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+                    cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_LAYERED;
                     return cp;
                 }
+            }
+
+            protected override void OnShown(EventArgs e)
+            {
+                base.OnShown(e);
+                RenderLayered();
+            }
+
+            private void RenderLayered()
+            {
+                IconHelper.UpdateLayeredRoundedPanel(this, 8 * _s,
+                    Color.FromArgb(245, 34, 35, 40),
+                    Color.FromArgb(58, 255, 255, 255),
+                    DrawPopupContent);
             }
 
             protected override void OnMouseMove(MouseEventArgs e)
@@ -4497,9 +4455,10 @@ namespace SnapShot
                 int idx = (e.Y - _padY) / _itemH;
                 if (idx < 0 || idx >= _labels.Length) idx = -1;
                 if (idx != _hoverIdx)
+                if (idx != _hoverIdx)
                 {
                     _hoverIdx = idx;
-                    Invalidate();
+                    RenderLayered();
                 }
                 Cursor = (idx >= 0) ? Cursors.Hand : Cursors.Default;
             }
@@ -4528,17 +4487,8 @@ namespace SnapShot
                 if (!IsDisposed) Close();
             }
 
-            protected override void OnPaint(PaintEventArgs e)
+            private void DrawPopupContent(Graphics g)
             {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(34, 35, 40)))
-                {
-                    g.FillRectangle(bg, 0, 0, Width, Height);
-                }
-
                 int padX = (int)Math.Round(6 * _s);
                 for (int i = 0; i < _labels.Length; i++)
                 {
@@ -4555,20 +4505,8 @@ namespace SnapShot
                     bool sel = (i == _selectedIndex);
                     if (sel)
                     {
-                        using (Pen cp = new Pen(Color.FromArgb(0, 153, 255), Math.Max(1.8f, 1.8f * _s)))
-                        {
-                            cp.StartCap = LineCap.Round;
-                            cp.EndCap = LineCap.Round;
-                            cp.LineJoin = LineJoin.Round;
-                            float cx = r.X + 10 * _s;
-                            float cy = r.Y + r.Height / 2f;
-                            g.DrawLines(cp, new PointF[]
-                            {
-                                new PointF(cx - 4 * _s, cy + 0.5f * _s),
-                                new PointF(cx - 1 * _s, cy + 3.5f * _s),
-                                new PointF(cx + 4.5f * _s, cy - 3.5f * _s)
-                            });
-                        }
+                        IconHelper.DrawCrispIcon(g, "ok", r.X + 10 * _s, r.Y + r.Height / 2f,
+                            Math.Max(14, (int)Math.Round(14 * _s)), Color.FromArgb(0, 153, 255), _s * 0.85f);
                     }
 
                     using (SolidBrush tb = new SolidBrush(sel ? Color.White : Color.FromArgb(220, 224, 232)))
@@ -4576,12 +4514,6 @@ namespace SnapShot
                         SizeF sz = g.MeasureString(_labels[i], _font);
                         g.DrawString(_labels[i], _font, tb, r.X + 22 * _s, r.Y + (r.Height - sz.Height) / 2f + 0.5f);
                     }
-                }
-
-                using (Pen bd = new Pen(Color.FromArgb(58, 255, 255, 255), 1f))
-                using (GraphicsPath bp = IconHelper.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 8 * _s))
-                {
-                    g.DrawPath(bd, bp);
                 }
             }
 
@@ -4809,17 +4741,7 @@ namespace SnapShot
 
         private void DrawChevronDown(Graphics g, float cx, float cy)
         {
-            float u = Sc(3.5f);
-            using (Pen p = new Pen(Color.FromArgb(180, 184, 192), Math.Max(1.3f, 1.3f * _s)))
-            {
-                p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
-                g.DrawLines(p, new PointF[]
-                {
-                    new PointF(cx - u, cy - u * 0.45f),
-                    new PointF(cx, cy + u * 0.55f),
-                    new PointF(cx + u, cy - u * 0.45f)
-                });
-            }
+            IconHelper.DrawCrispIcon(g, "chevron_down", cx, cy, Math.Max(12, Sc(12)), Color.FromArgb(186, 190, 198), _s);
         }
 
         private void DrawAudioDropdownIcon(Graphics g, Rectangle r, bool isSpeaker, bool enabled, bool hover)
@@ -4834,40 +4756,8 @@ namespace SnapShot
             float cx = r.X + Sc(12);
             float cy = r.Y + r.Height / 2f;
             Color ic = enabled ? Color.FromArgb(242, 245, 250) : Color.FromArgb(132, 138, 148);
-            using (Pen p = new Pen(ic, Math.Max(1.4f, 1.4f * _s)))
-            {
-                p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
-                if (isSpeaker)
-                {
-                    g.DrawPolygon(p, new PointF[]
-                    {
-                        new PointF(cx - Sc(5), cy - Sc(2.5f)),
-                        new PointF(cx - Sc(2.5f), cy - Sc(2.5f)),
-                        new PointF(cx + Sc(1.5f), cy - Sc(5.5f)),
-                        new PointF(cx + Sc(1.5f), cy + Sc(5.5f)),
-                        new PointF(cx - Sc(2.5f), cy + Sc(2.5f)),
-                        new PointF(cx - Sc(5), cy + Sc(2.5f))
-                    });
-                    if (enabled)
-                    {
-                        g.DrawArc(p, cx + Sc(1.5f), cy - Sc(3.5f), Sc(4.5f), Sc(7f), -60, 120);
-                    }
-                }
-                else
-                {
-                    g.DrawRectangle(p, cx - Sc(2.5f), cy - Sc(5.5f), Sc(5), Sc(7));
-                    g.DrawArc(p, cx - Sc(4.8f), cy - Sc(2.5f), Sc(9.6f), Sc(7), 0, 180);
-                    g.DrawLine(p, cx, cy + Sc(4.5f), cx, cy + Sc(6.5f));
-                }
-                if (!enabled)
-                {
-                    using (Pen mp = new Pen(Color.FromArgb(236, 82, 88), Math.Max(1.5f, 1.5f * _s)))
-                    {
-                        mp.StartCap = LineCap.Round; mp.EndCap = LineCap.Round;
-                        g.DrawLine(mp, cx - Sc(5.5f), cy - Sc(5.5f), cx + Sc(5.5f), cy + Sc(5.5f));
-                    }
-                }
-            }
+            string id = isSpeaker ? (enabled ? "speaker_on" : "speaker_off") : (enabled ? "mic_on" : "mic_off");
+            IconHelper.DrawCrispIcon(g, id, cx, cy, Math.Max(18, Sc(18)), ic, _s);
             DrawChevronDown(g, r.Right - Sc(8), cy);
         }
 
@@ -4924,7 +4814,7 @@ namespace SnapShot
                         catch (Exception ex)
                         {
                             MessageBox.Show(Lang.T("保存截图失败：\r\n", "Failed to save screenshot:\r\n") + ex.Message,
-                                Lang.T("截图工具", "Cool Snapshot"),
+                                Lang.T("截图工具", "Cool Shot"),
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                     }

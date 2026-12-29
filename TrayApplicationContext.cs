@@ -101,7 +101,7 @@ namespace SnapShot
             _miDelay = new ToolStripMenuItem();
             _miDelay.Click += delegate
             {
-                SafeShowBalloon(1500, Lang.T("截图工具", "Cool Snapshot"),
+                SafeShowBalloon(1500, Lang.T("截图工具", "Cool Shot"),
                     Lang.T("将在 3 秒后开始截图...", "Capturing in 3 seconds..."), ToolTipIcon.Info);
                 _delayTimer.Stop();
                 _delayTimer.Start();
@@ -147,7 +147,7 @@ namespace SnapShot
             _trayMenu.Opening += delegate
             {
                 _miClosePins.Visible = (_pinForms.Count > 0);
-                _miClosePins.Text = Lang.T("关闭所有贴图 (", "Close All Pins (") + _pinForms.Count.ToString() + ")";
+                _miClosePins.Text = Lang.T("关闭所有钉在桌面 (", "Close All Pinned (") + _pinForms.Count.ToString() + ")";
                 _miLangZh.Checked = !Lang.IsEn;
                 _miLangEn.Checked = Lang.IsEn;
             };
@@ -166,7 +166,7 @@ namespace SnapShot
 
             if (ok)
             {
-                SafeShowBalloon(2500, Lang.T("截图工具已就绪", "Cool Snapshot Ready"),
+                SafeShowBalloon(2500, Lang.T("截图工具已就绪", "Cool Shot Ready"),
                     Lang.T("按 " + _config.GetHotkeyDisplayText() + " 或点击托盘图标开始截图。",
                            "Press " + _config.GetHotkeyDisplayText() + " or click the tray icon to capture."),
                     ToolTipIcon.Info);
@@ -219,8 +219,8 @@ namespace SnapShot
             _miAutoStart.Text = Lang.T("开机自动启动", "Launch at Startup");
             _miExit.Text = Lang.T("退出", "Exit");
             _trayIcon.Text = _hotkeyRegistered
-                ? (Lang.T("截图工具 - ", "Cool Snapshot - ") + hk)
-                : Lang.T("截图工具 (热键被占用)", "Cool Snapshot (Hotkey Conflict)");
+                ? (Lang.T("截图工具 - ", "Cool Shot - ") + hk)
+                : Lang.T("截图工具 (热键被占用)", "Cool Shot (Hotkey Conflict)");
         }
 
         private void SafeShowBalloon(int timeout, string title, string text, ToolTipIcon icon)

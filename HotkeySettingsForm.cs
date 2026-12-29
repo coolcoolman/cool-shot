@@ -80,7 +80,7 @@ namespace SnapShot
             TopMost = true;
             ShowInTaskbar = false;
             BackColor = BgColor;
-            Text = Lang.T("快捷键设置 - 截图工具", "Settings - Cool Snapshot");
+            Text = Lang.T("快捷键设置 - 截图工具", "Settings - Cool Shot");
             Icon = IconHelper.CreateAppIcon();
             _logoBmp = IconHelper.LoadAppLogo();
             ResumeLayout(false);
@@ -242,7 +242,7 @@ namespace SnapShot
         {
             if (Lang.Current == code) return;
             Lang.Set(code);
-            Text = Lang.T("快捷键设置 - 截图工具", "Settings - Cool Snapshot");
+            Text = Lang.T("快捷键设置 - 截图工具", "Settings - Cool Shot");
             if (!_hasCustomHint)
             {
                 _statusText = Lang.T("支持 Ctrl / Alt / Shift + 字母/数字，或单独 F1~F12。",
@@ -333,16 +333,9 @@ namespace SnapShot
                     g.FillPath(cb, cp);
                 }
             }
-            using (Pen xp = new Pen(_hoverId == "close" ? Color.White : TextSub, Math.Max(1.6f, 1.6f * _s)))
-            {
-                xp.StartCap = LineCap.Round;
-                xp.EndCap = LineCap.Round;
-                float cx = _closeBtnRect.X + _closeBtnRect.Width / 2f;
-                float cy = _closeBtnRect.Y + _closeBtnRect.Height / 2f;
-                float r = Sc(5);
-                g.DrawLine(xp, cx - r, cy - r, cx + r, cy + r);
-                g.DrawLine(xp, cx + r, cy - r, cx - r, cy + r);
-            }
+            IconHelper.DrawCrispIcon(g, "close_x",
+                _closeBtnRect.X + _closeBtnRect.Width / 2f, _closeBtnRect.Y + _closeBtnRect.Height / 2f,
+                Math.Max(18, Sc(18)), _hoverId == "close" ? Color.White : TextSub, _s);
 
             // 标题分隔线
             using (SolidBrush sep = new SolidBrush(Color.FromArgb(22, 255, 255, 255)))

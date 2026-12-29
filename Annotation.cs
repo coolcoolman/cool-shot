@@ -35,6 +35,142 @@ namespace SnapShot
         private int _pointsArrayCount = -1;
 
         private static readonly Dictionary<int, Font> SharedTextFontCache = new Dictionary<int, Font>();
+        private static readonly Dictionary<int, IntPtr> SharedGdiFontCache = new Dictionary<int, IntPtr>();
+        private static IntPtr _sharedMeasureDc = IntPtr.Zero;
+
+        public struct GdiTextMetrics
+        {
+            public int Width;
+            public int Height;
+            public int LineHeight;
+            public int LineCount;
+            public int Ascent;
+            public int Descent;
+            public int InternalLeading;
+        }
+
+        public static string NormalizeToEditText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            return text.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
+        }
+
+        public static string NormalizeToModelText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            return text.Replace("\r\n", "\n").Replace('\r', '\n');
+        }
+
+        private static IntPtr GetSharedGdiFont(int pixelH)
+        {
+            int key = Math.Max(8, Math.Min(144, pixelH));
+            IntPtr hFont;
+            if (!SharedGdiFontCache.TryGetValue(key, out hFont))
+            {
+                if (SharedGdiFontCache.Count >= 64)
+                {
+                    foreach (IntPtr old in SharedGdiFontCache.Values)
+                    {
+                        if (old != IntPtr.Zero) NativeMethods.DeleteObject(old);
+                    }
+                    SharedGdiFontCache.Clear();
+                }
+                hFont = NativeMethods.CreateFont(-key, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0,
+                    NativeMethods.ANTIALIASED_QUALITY, 0, "Microsoft YaHei UI");
+                SharedGdiFontCache[key] = hFont;
+            }
+            return hFont;
+        }
+
+        private static IntPtr EnsureMeasureDc()
+        {
+            if (_sharedMeasureDc == IntPtr.Zero)
+            {
+                IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+                if (screenDc != IntPtr.Zero)
+                {
+                    _sharedMeasureDc = NativeMethods.CreateCompatibleDC(screenDc);
+                    NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+                }
+            }
+            return _sharedMeasureDc;
+        }
+
+        /// <summary>
+        /// 统一单一真相源：使用与 EDIT 及 DrawTextCrisp 100% 同源的 GDI ANTIALIASED_QUALITY(4) 字体度量文字尺寸与行高。
+        /// 彻底消除聚焦态、失焦态、保存态的换行裁切、框宽不足、光标偏移问题。
+        /// </summary>
+        public static GdiTextMetrics MeasureGdiText(string text, string fontName, float fontSizePx)
+        {
+            GdiTextMetrics m = new GdiTextMetrics();
+            if (float.IsNaN(fontSizePx) || float.IsInfinity(fontSizePx)) fontSizePx = 20f;
+            int pixelH = Math.Max(8, Math.Min(144, (int)Math.Round(fontSizePx)));
+            string norm = NormalizeToModelText(text);
+            string[] lines = norm.Split('\n');
+            m.LineCount = Math.Max(1, lines.Length);
+
+            IntPtr dc = EnsureMeasureDc();
+            if (dc == IntPtr.Zero)
+            {
+                m.LineHeight = (int)Math.Ceiling(pixelH * 1.35f);
+                m.Height = m.LineHeight * m.LineCount;
+                m.Ascent = pixelH;
+                m.Descent = m.LineHeight - pixelH;
+                m.InternalLeading = Math.Max(0, pixelH / 3);
+                return m;
+            }
+
+            IntPtr hFont = (string.IsNullOrEmpty(fontName) || fontName == "Microsoft YaHei UI")
+                ? GetSharedGdiFont(pixelH)
+                : NativeMethods.CreateFont(-pixelH, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0,
+                    NativeMethods.ANTIALIASED_QUALITY, 0, fontName);
+            bool ownFont = !(string.IsNullOrEmpty(fontName) || fontName == "Microsoft YaHei UI");
+            IntPtr oldFont = NativeMethods.SelectObject(dc, hFont);
+            try
+            {
+                NativeMethods.TEXTMETRIC tm;
+                if (NativeMethods.GetTextMetrics(dc, out tm))
+                {
+                    m.LineHeight = Math.Max(pixelH, tm.tmHeight);
+                    m.Ascent = tm.tmAscent;
+                    m.Descent = tm.tmDescent;
+                    m.InternalLeading = tm.tmInternalLeading;
+                }
+                else
+                {
+                    m.LineHeight = (int)Math.Ceiling(pixelH * 1.35f);
+                    m.Ascent = pixelH;
+                    m.Descent = m.LineHeight - pixelH;
+                    m.InternalLeading = Math.Max(0, pixelH / 3);
+                }
+
+                int maxW = 0;
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string ln = lines[i];
+                    if (ln.Length == 0) continue;
+                    Size sz;
+                    if (NativeMethods.GetTextExtentPoint32(dc, ln, ln.Length, out sz) && sz.Width > maxW)
+                    {
+                        maxW = sz.Width;
+                    }
+                }
+                m.Width = maxW;
+                m.Height = m.LineHeight * m.LineCount;
+            }
+            finally
+            {
+                NativeMethods.SelectObject(dc, oldFont);
+                if (ownFont && hFont != IntPtr.Zero) NativeMethods.DeleteObject(hFont);
+            }
+            return m;
+        }
+
+        public static int MeasureGdiLinePrefixWidth(string linePrefix, float fontSizePx)
+        {
+            if (string.IsNullOrEmpty(linePrefix)) return 0;
+            return MeasureGdiText(linePrefix, "Microsoft YaHei UI", fontSizePx).Width;
+        }
 
         private static Font GetSharedTextFont(float fontSize)
         {
@@ -107,6 +243,311 @@ namespace SnapShot
             return new RectangleF(x, y, w, h);
         }
 
+        /// <summary>
+        /// 直接在托管 Bitmap 的真实背景像素上执行原生 GDI ANTIALIASED_QUALITY(4) TextOut 混色，
+        /// 彻底规避 Graphics.FromImage(Format32bppArgb).GetHdc() 返回全黑临时 DC 导致白底文字出现暗红/黑边的问题。
+        /// </summary>
+        public static void DrawTextCrispToBitmap(Bitmap dst, string text, string fontName, float fontSizePx, int x, int y, Color color)
+        {
+            if (dst == null || string.IsNullOrEmpty(text)) return;
+            if (float.IsNaN(fontSizePx) || float.IsInfinity(fontSizePx)) fontSizePx = 20f;
+            int pixelH = Math.Max(8, Math.Min(144, (int)Math.Round(fontSizePx)));
+            string face = string.IsNullOrEmpty(fontName) ? "Microsoft YaHei UI" : fontName;
+            string[] lines = NormalizeToModelText(text).Split('\n');
+
+            GdiTextMetrics gm = MeasureGdiText(text, face, pixelH);
+            int lineH = gm.LineHeight;
+            int boxW = Math.Max(8, gm.Width + 6);
+            int boxH = Math.Max(4, lineH * Math.Max(1, lines.Length) + 2);
+
+            Rectangle clipRect = Rectangle.Intersect(new Rectangle(x, y, boxW, boxH), new Rectangle(0, 0, dst.Width, dst.Height));
+            if (clipRect.Width <= 0 || clipRect.Height <= 0) return;
+
+            int dw = clipRect.Width;
+            int dh = clipRect.Height;
+            int drawOffX = x - clipRect.X;
+            int drawOffY = y - clipRect.Y;
+
+            IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return;
+            IntPtr memDc = IntPtr.Zero, hbm = IntPtr.Zero, oldBm = IntPtr.Zero, hFont = IntPtr.Zero, oldFont = IntPtr.Zero;
+            bool ownFont = !(face == "Microsoft YaHei UI");
+            try
+            {
+                IntPtr pBits;
+                memDc = NativeMethods.CreateCompatibleDC(screenDc);
+                hbm = NativeMethods.CreateTopDownDib(screenDc, dw, dh, out pBits);
+                if (memDc == IntPtr.Zero || hbm == IntPtr.Zero || pBits == IntPtr.Zero) return;
+                oldBm = NativeMethods.SelectObject(memDc, hbm);
+
+                int len = dw * dh * 4;
+                byte[] beforeBuf = new byte[len];
+                BitmapData bd = dst.LockBits(clipRect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+                try
+                {
+                    int rowBytes = dw * 4;
+                    for (int row = 0; row < dh; row++)
+                    {
+                        Marshal.Copy(IntPtr.Add(bd.Scan0, row * bd.Stride), beforeBuf, row * rowBytes, rowBytes);
+                    }
+                    Marshal.Copy(beforeBuf, 0, pBits, len);
+
+                    hFont = ownFont
+                        ? NativeMethods.CreateFont(-pixelH, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0,
+                            NativeMethods.ANTIALIASED_QUALITY, 0, face)
+                        : GetSharedGdiFont(pixelH);
+                    oldFont = NativeMethods.SelectObject(memDc, hFont);
+                    NativeMethods.SetBkMode(memDc, NativeMethods.TRANSPARENT_BK);
+                    NativeMethods.SetTextColor(memDc, ColorTranslator.ToWin32(color));
+
+                    for (int i = 0; i < lines.Length; i++)
+                    {
+                        if (lines[i].Length > 0)
+                        {
+                            NativeMethods.TextOut(memDc, drawOffX, drawOffY + i * lineH, lines[i], lines[i].Length);
+                        }
+                    }
+                    NativeMethods.GdiFlush();
+
+                    byte[] afterBuf = new byte[len];
+                    Marshal.Copy(pBits, afterBuf, 0, len);
+                    // GDI TextOut 会把 32bpp DIB 被绘制像素的 Alpha 字节清零，逐像素还原原 Alpha 字节
+                    for (int i = 3; i < len; i += 4)
+                    {
+                        afterBuf[i] = beforeBuf[i];
+                    }
+                    for (int row = 0; row < dh; row++)
+                    {
+                        Marshal.Copy(afterBuf, row * rowBytes, IntPtr.Add(bd.Scan0, row * bd.Stride), rowBytes);
+                    }
+                }
+                finally
+                {
+                    dst.UnlockBits(bd);
+                }
+            }
+            finally
+            {
+                if (memDc != IntPtr.Zero)
+                {
+                    if (oldFont != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldFont);
+                    if (oldBm != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldBm);
+                    NativeMethods.DeleteDC(memDc);
+                }
+                if (ownFont && hFont != IntPtr.Zero) NativeMethods.DeleteObject(hFont);
+                if (hbm != IntPtr.Zero) NativeMethods.DeleteObject(hbm);
+                NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+
+        /// <summary>
+        /// 使用与 Win32 EDIT 控件 100% 同源的 GDI ANTIALIASED_QUALITY(4) 在真实背景像素上直接混色绘制：
+        /// 字形、字距、行高、基线、Gamma 与粗细在聚焦编辑态 / 失焦态 / 保存态下逐字节一致，零彩边零抖动！
+        /// </summary>
+        public static void DrawTextCrisp(Graphics g, string text, string fontName, float fontSizePx, float x, float y, Color color)
+        {
+            if (g == null || string.IsNullOrEmpty(text)) return;
+            if (float.IsNaN(fontSizePx) || float.IsInfinity(fontSizePx)) fontSizePx = 20f;
+            int pixelH = Math.Max(8, Math.Min(144, (int)Math.Round(fontSizePx)));
+            string face = string.IsNullOrEmpty(fontName) ? "Microsoft YaHei UI" : fontName;
+            string[] lines = NormalizeToModelText(text).Split('\n');
+
+            GdiTextMetrics gm = MeasureGdiText(text, face, pixelH);
+            int lineH = gm.LineHeight;
+            int boxW = Math.Max(8, gm.Width + 6);
+            int boxH = Math.Max(4, lineH * Math.Max(1, lines.Length) + 2);
+
+            // 获取当前 GDI+ Transform 偏移和裁剪区（g.GetHdc 会忽略 GDI+ Transform）
+            float tx = 0f, ty = 0f;
+            using (Matrix mx = g.Transform)
+            {
+                tx = mx.OffsetX;
+                ty = mx.OffsetY;
+            }
+            int devX = (int)Math.Round(x + tx);
+            int devY = (int)Math.Round(y + ty);
+
+            Rectangle clipRect = new Rectangle(devX, devY, boxW, boxH);
+            if (!g.IsClipEmpty)
+            {
+                RectangleF cb = g.ClipBounds;
+                float cl = Math.Max(-100000f, Math.Min(100000f, cb.Left + tx));
+                float ct = Math.Max(-100000f, Math.Min(100000f, cb.Top + ty));
+                float cr = Math.Max(-100000f, Math.Min(100000f, cb.Right + tx));
+                float cbB = Math.Max(-100000f, Math.Min(100000f, cb.Bottom + ty));
+                Rectangle crInt = Rectangle.FromLTRB((int)Math.Floor(cl), (int)Math.Floor(ct), (int)Math.Ceiling(cr), (int)Math.Ceiling(cbB));
+                clipRect = Rectangle.Intersect(clipRect, crInt);
+            }
+            if (clipRect.Width <= 0 || clipRect.Height <= 0) return;
+
+            int dw = clipRect.Width;
+            int dh = clipRect.Height;
+            int drawOffX = devX - clipRect.X;
+            int drawOffY = devY - clipRect.Y;
+
+            // 先尝试直接拷贝目标背景像素，用原生 GDI TextOut(TRANSPARENT, AA4) 混色后还原 Alpha 再写回
+            bool directOk = false;
+            IntPtr targetHdc = IntPtr.Zero;
+            IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+            if (screenDc != IntPtr.Zero)
+            {
+                IntPtr memDc = IntPtr.Zero;
+                IntPtr hbm = IntPtr.Zero;
+                IntPtr oldBm = IntPtr.Zero;
+                IntPtr hFont = IntPtr.Zero;
+                IntPtr oldFont = IntPtr.Zero;
+                bool ownFont = !(face == "Microsoft YaHei UI");
+                try
+                {
+                    IntPtr pBits;
+                    memDc = NativeMethods.CreateCompatibleDC(screenDc);
+                    hbm = NativeMethods.CreateTopDownDib(screenDc, dw, dh, out pBits);
+                    if (memDc != IntPtr.Zero && hbm != IntPtr.Zero && pBits != IntPtr.Zero)
+                    {
+                        oldBm = NativeMethods.SelectObject(memDc, hbm);
+                        targetHdc = g.GetHdc();
+                        bool bltOk = NativeMethods.BitBlt(memDc, 0, 0, dw, dh, targetHdc, clipRect.X, clipRect.Y, NativeMethods.SRCCOPY);
+                        if (bltOk)
+                        {
+                            int len = dw * dh * 4;
+                            byte[] beforeBuf = new byte[len];
+                            Marshal.Copy(pBits, beforeBuf, 0, len);
+                            bool hasAnyAlpha255 = false;
+                            for (int i = 3; i < len; i += 4)
+                            {
+                                if (beforeBuf[i] != 0) { hasAnyAlpha255 = true; break; }
+                            }
+
+                            hFont = ownFont
+                                ? NativeMethods.CreateFont(-pixelH, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0,
+                                    NativeMethods.ANTIALIASED_QUALITY, 0, face)
+                                : GetSharedGdiFont(pixelH);
+                            oldFont = NativeMethods.SelectObject(memDc, hFont);
+                            NativeMethods.SetBkMode(memDc, NativeMethods.TRANSPARENT_BK);
+                            NativeMethods.SetTextColor(memDc, ColorTranslator.ToWin32(color));
+
+                            for (int i = 0; i < lines.Length; i++)
+                            {
+                                if (lines[i].Length > 0)
+                                {
+                                    NativeMethods.TextOut(memDc, drawOffX, drawOffY + i * lineH, lines[i], lines[i].Length);
+                                }
+                            }
+                            NativeMethods.GdiFlush();
+
+                            // GDI TextOut 会将 32bpp DIB 被改动像素的 Alpha 字节清零，必须还原为原 Alpha（消除 ARGB 透明洞）
+                            if (hasAnyAlpha255)
+                            {
+                                byte[] afterBuf = new byte[len];
+                                Marshal.Copy(pBits, afterBuf, 0, len);
+                                for (int i = 3; i < len; i += 4)
+                                {
+                                    if (afterBuf[i] != beforeBuf[i]) afterBuf[i] = beforeBuf[i];
+                                }
+                                Marshal.Copy(afterBuf, 0, pBits, len);
+                            }
+
+                            NativeMethods.BitBlt(targetHdc, clipRect.X, clipRect.Y, dw, dh, memDc, 0, 0, NativeMethods.SRCCOPY);
+                            directOk = true;
+                        }
+                    }
+                }
+                catch
+                {
+                    directOk = false;
+                }
+                finally
+                {
+                    if (targetHdc != IntPtr.Zero)
+                    {
+                        try { g.ReleaseHdc(targetHdc); } catch { }
+                    }
+                    if (memDc != IntPtr.Zero)
+                    {
+                        if (oldFont != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldFont);
+                        if (oldBm != IntPtr.Zero) NativeMethods.SelectObject(memDc, oldBm);
+                        NativeMethods.DeleteDC(memDc);
+                    }
+                    if (ownFont && hFont != IntPtr.Zero) NativeMethods.DeleteObject(hFont);
+                    if (hbm != IntPtr.Zero) NativeMethods.DeleteObject(hbm);
+                    NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+                }
+            }
+
+            if (directOk) return;
+
+            // 兜底：若目标 HDC 不可拷贝，回退到纯灰阶 Alpha 遮罩（无彩边）
+            screenDc = NativeMethods.GetDC(IntPtr.Zero);
+            if (screenDc == IntPtr.Zero) return;
+            IntPtr fMemDc = IntPtr.Zero, fHbm = IntPtr.Zero, fOldBm = IntPtr.Zero, fFont = IntPtr.Zero, fOldFont = IntPtr.Zero;
+            bool fOwnFont = !(face == "Microsoft YaHei UI");
+            byte[] fBuf;
+            try
+            {
+                IntPtr pBits;
+                fMemDc = NativeMethods.CreateCompatibleDC(screenDc);
+                fFont = fOwnFont
+                    ? NativeMethods.CreateFont(-pixelH, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0,
+                        NativeMethods.ANTIALIASED_QUALITY, 0, face)
+                    : GetSharedGdiFont(pixelH);
+                fOldFont = NativeMethods.SelectObject(fMemDc, fFont);
+                fHbm = NativeMethods.CreateTopDownDib(screenDc, boxW, boxH, out pBits);
+                fOldBm = NativeMethods.SelectObject(fMemDc, fHbm);
+                NativeMethods.SetBkMode(fMemDc, 2);
+                NativeMethods.SetBkColor(fMemDc, 0x000000);
+                NativeMethods.SetTextColor(fMemDc, 0xFFFFFF);
+                fBuf = new byte[boxW * boxH * 4];
+                Marshal.Copy(fBuf, 0, pBits, fBuf.Length);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    if (lines[i].Length > 0) NativeMethods.TextOut(fMemDc, 0, i * lineH, lines[i], lines[i].Length);
+                }
+                NativeMethods.GdiFlush();
+                Marshal.Copy(pBits, fBuf, 0, fBuf.Length);
+            }
+            finally
+            {
+                if (fMemDc != IntPtr.Zero)
+                {
+                    if (fOldFont != IntPtr.Zero) NativeMethods.SelectObject(fMemDc, fOldFont);
+                    if (fOldBm != IntPtr.Zero) NativeMethods.SelectObject(fMemDc, fOldBm);
+                    NativeMethods.DeleteDC(fMemDc);
+                }
+                if (fOwnFont && fFont != IntPtr.Zero) NativeMethods.DeleteObject(fFont);
+                if (fHbm != IntPtr.Zero) NativeMethods.DeleteObject(fHbm);
+                NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+            }
+
+            using (Bitmap txtBmp = new Bitmap(boxW, boxH, PixelFormat.Format32bppArgb))
+            {
+                BitmapData bd = txtBmp.LockBits(new Rectangle(0, 0, boxW, boxH), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+                int stride = Math.Abs(bd.Stride);
+                byte[] dst = new byte[stride * boxH];
+                double ca = color.A / 255.0;
+                for (int yy = 0; yy < boxH; yy++)
+                {
+                    int dr = yy * stride;
+                    int sr = yy * boxW * 4;
+                    for (int xx = 0; xx < boxW; xx++)
+                    {
+                        int aVal = fBuf[sr + xx * 4 + 1];
+                        if (aVal == 0) continue;
+                        dst[dr + xx * 4 + 0] = color.B;
+                        dst[dr + xx * 4 + 1] = color.G;
+                        dst[dr + xx * 4 + 2] = color.R;
+                        dst[dr + xx * 4 + 3] = (byte)Math.Round(aVal * ca);
+                    }
+                }
+                Marshal.Copy(dst, 0, bd.Scan0, dst.Length);
+                txtBmp.UnlockBits(bd);
+
+                GraphicsState gst = g.Save();
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.DrawImageUnscaled(txtBmp, (int)Math.Round(x), (int)Math.Round(y));
+                g.Restore(gst);
+            }
+        }
+
         public static readonly System.Windows.Forms.TextFormatFlags SharedTextFlags =
             System.Windows.Forms.TextFormatFlags.NoPadding |
             System.Windows.Forms.TextFormatFlags.NoPrefix |
@@ -114,43 +555,22 @@ namespace SnapShot
             System.Windows.Forms.TextFormatFlags.Top;
 
         /// <summary>
-        /// 精确测量文本紧凑包围尺寸，消除 TextRenderer.MeasureText 在短文本/数字（如 "789"）右侧多出的隐式留白，
-        /// 让框内左右留白完全对称相等。
+        /// 精确测量文本紧凑包围尺寸：直接委托给与 EDIT / DrawTextCrisp 同源的 MeasureGdiText，
+        /// 消除行高与宽度偏差。
         /// </summary>
         public static Size MeasureTightTextSize(string text, Font font)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return new Size(0, font.Height);
-            }
-            // 使用哨兵字符差分法消去 DrawText DT_CALCRECT 自带的右侧 overhang/padding
-            const string sentinel = "H";
-            Size baseSentinel = System.Windows.Forms.TextRenderer.MeasureText(
-                sentinel, font, new Size(int.MaxValue, int.MaxValue), SharedTextFlags);
-            string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            int maxW = 0;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string line = lines[i];
-                if (line.Length == 0) continue;
-                Size withSent = System.Windows.Forms.TextRenderer.MeasureText(
-                    line + sentinel, font, new Size(int.MaxValue, int.MaxValue), SharedTextFlags);
-                int w = withSent.Width - baseSentinel.Width;
-                if (w < 0) w = 0;
-                if (w > maxW) maxW = w;
-            }
-            int lineH = Math.Max((int)Math.Ceiling(font.Size * 1.25f), baseSentinel.Height);
-            int totalH = lineH * Math.Max(1, lines.Length);
-            return new Size(maxW, totalH);
+            float px = (font != null) ? font.Size : 20f;
+            string face = (font != null) ? font.Name : "Microsoft YaHei UI";
+            GdiTextMetrics gm = MeasureGdiText(text, face, px);
+            return new Size(gm.Width, gm.Height);
         }
 
         public RectangleF GetTextBounds(Graphics g)
         {
-            string display = string.IsNullOrEmpty(Text) ? " " : Text;
-            Font f = GetSharedTextFont(FontSize);
-            Size sz = MeasureTightTextSize(display, f);
-            float w = Math.Max(6f, sz.Width);
-            float h = Math.Max(f.Size * 1.25f, sz.Height);
+            GdiTextMetrics gm = MeasureGdiText(Text, "Microsoft YaHei UI", FontSize);
+            float w = Math.Max(6f, gm.Width);
+            float h = Math.Max(gm.LineHeight, gm.Height);
             return new RectangleF(Start.X, Start.Y, w, h);
         }
 
@@ -409,13 +829,8 @@ namespace SnapShot
                     case DrawTool.Text:
                         if (!string.IsNullOrEmpty(Text))
                         {
-                            // 与 TransparentTextBox 使用同一套 GDI TextRenderer 引擎（NoPadding | NoPrefix），
-                            // 彻底消除单击选中与双击进入编辑时的文字位移/内边距/宽高抖动！
-                            g.Restore(state);
-                            state = g.Save();
-                            Font f = GetSharedTextFont(FontSize);
-                            Point pt = new Point((int)Math.Round(Start.X + offsetX), (int)Math.Round(Start.Y + offsetY));
-                            System.Windows.Forms.TextRenderer.DrawText(g, Text, f, pt, Color, SharedTextFlags);
+                            // g.TranslateTransform(offsetX, offsetY) 已在顶部生效，此处直接传 Start 避免双重偏移！
+                            DrawTextCrisp(g, Text, "Microsoft YaHei UI", FontSize, Start.X, Start.Y, Color);
                         }
                         break;
                 }

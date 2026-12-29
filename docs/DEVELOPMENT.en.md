@@ -1,4 +1,4 @@
-# Cool Snapshot Development Guide (English)
+# Cool Shot Development Guide (English)
 
 [Back to README](../README.en.md) | [中文开发文档](./DEVELOPMENT.zh-CN.md)
 
@@ -16,7 +16,7 @@
 ## 2. Project Layout
 
 ```text
-cool-snapshot/
+cool-shot/
 ├── AssemblyInfo.cs           # Assembly metadata
 ├── Program.cs                # DPI setup, single-instance Mutex, crash logger (%AppData%\SnapShot\error.log)
 ├── TrayApplicationContext.cs # System tray, global hotkey window, delayed capture, warm-up & lifecycle
@@ -33,7 +33,7 @@ cool-snapshot/
 ├── HotkeySettingsForm.cs     # Dark DPI-aware keycap hotkey settings dialog
 ├── app.manifest              # Per-Monitor DPI v2 & Common Controls v6 manifest
 ├── app.ico / logo.png        # Embedded icon resources
-├── build.bat                 # One-click build script (outputs 截图工具.exe)
+├── build.bat                 # One-click build script (outputs Cool Shot.exe)
 ├── README.md / README.en.md  # Bilingual homepages
 └── docs/                     # Bilingual usage & development docs
 ```
@@ -121,7 +121,7 @@ Or directly via `csc.exe`:
 ```powershell
 & "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output `
   /win32manifest:app.manifest /win32icon:app.ico /resource:app.ico,app.ico /resource:logo.png,logo.png `
-  /out:截图工具.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+  /out:Cool Shot.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
   AssemblyInfo.cs Program.cs NativeMethods.cs ConfigManager.cs IconHelper.cs Annotation.cs CaptureOverlayForm.cs LongCaptureForm.cs PinForm.cs HotkeySettingsForm.cs TrayApplicationContext.cs
 ```
 

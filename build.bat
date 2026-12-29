@@ -11,7 +11,7 @@ if not exist "%CSC%" (
     /win32icon:app.ico ^
     /resource:app.ico,app.ico ^
     /resource:logo.png,logo.png ^
-    /out:截图工具.exe ^
+    "/out:Cool Shot.exe" ^
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
     AssemblyInfo.cs Program.cs NativeMethods.cs ConfigManager.cs Lang.cs IconHelper.cs Annotation.cs CaptureOverlayForm.cs LongCaptureForm.cs AudioRecorder.cs ScreenRecorder.cs RecordPreviewForm.cs PinForm.cs HotkeySettingsForm.cs TrayApplicationContext.cs
 if errorlevel 1 (
@@ -19,4 +19,4 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-echo 编译成功: 截图工具.exe
+echo 编译成功: Cool Shot.exe

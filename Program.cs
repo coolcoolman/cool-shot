@@ -47,8 +47,8 @@ namespace SnapShot
                 Lang.Set(cfg.Language);
                 MessageBox.Show(
                     Lang.T("截图工具已在后台托盘运行。\r\n请查看任务栏右下角图标或直接使用快捷键。",
-                           "Cool Snapshot is already running in the system tray.\r\nCheck the tray icon or use the hotkey."),
-                    Lang.T("截图工具", "Cool Snapshot"),
+                           "Cool Shot is already running in the system tray.\r\nCheck the tray icon or use the hotkey."),
+                    Lang.T("截图工具", "Cool Shot"),
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }

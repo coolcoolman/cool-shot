@@ -229,6 +229,64 @@ namespace SnapShot
         public static extern uint SetTextColor(IntPtr hdc, int crColor);
 
         [DllImport("gdi32.dll")]
+        public static extern uint SetBkColor(IntPtr hdc, int crColor);
+
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr CreateFont(int nHeight, int nWidth, int nEscapement, int nOrientation,
+            int fnWeight, uint fdwItalic, uint fdwUnderline, uint fdwStrikeOut, uint fdwCharSet,
+            uint fdwOutputPrecision, uint fdwClipPrecision, uint fdwQuality, uint fdwPitchAndFamily, string lpszFace);
+
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        public static extern int TextOut(IntPtr hdc, int nXStart, int nYStart, string lpString, int cchString);
+
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool GetTextExtentPoint32(IntPtr hdc, string lpString, int cbString, out Size lpSize);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct TEXTMETRIC
+        {
+            public int tmHeight, tmAscent, tmDescent, tmInternalLeading, tmExternalLeading;
+            public int tmAveCharWidth, tmMaxCharWidth, tmWeight, tmOverhang;
+            public int tmDigitizedAspectX, tmDigitizedAspectY;
+            public char tmFirstChar, tmLastChar, tmDefaultChar, tmBreakChar;
+            public byte tmItalic, tmUnderlined, tmStruckOut, tmPitchAndFamily, tmCharSet;
+        }
+
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool GetTextMetrics(IntPtr hdc, out TEXTMETRIC lptm);
+
+        [DllImport("gdi32.dll")]
+        public static extern int IntersectClipRect(IntPtr hdc, int nLeftRect, int nTopRect, int nRightRect, int nBottomRect);
+
+        public const int WM_SETFONT = 0x0030;
+        public const uint ANTIALIASED_QUALITY = 4;
+
+        public const byte AC_SRC_OVER = 0x00;
+        public const byte AC_SRC_ALPHA = 0x01;
+        public const int ULW_ALPHA = 0x02;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SIZE
+        {
+            public int cx;
+            public int cy;
+            public SIZE(int cx, int cy) { this.cx = cx; this.cy = cy; }
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+        public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst,
+            ref SIZE psize, IntPtr hdcSrc, ref POINT pprSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+        [DllImport("gdi32.dll")]
         public static extern IntPtr GetStockObject(int fnObject);
 
         [DllImport("gdi32.dll")]

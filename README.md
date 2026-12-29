@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="docs/logo.png" width="88" height="88" alt="Cool Snapshot Logo" />
-  <h1>Cool Snapshot（截图工具）</h1>
-  <p>轻量、极速、零第三方依赖的 Windows 原生深色风格截图工具</p>
+  <img src="docs/logo.png" width="88" height="88" alt="Cool Shot Logo" />
+  <h1>Cool Shot（截图工具）</h1>
+  <p>轻量、极速、零第三方依赖的 Windows 原生深色风格截图、长截图、录屏与钉图工具</p>
   <p>
     <strong>简体中文</strong> | <a href="./README.en.md">English</a>
   </p>
@@ -17,7 +17,7 @@
 
 ## 项目简介
 
-**Cool Snapshot（截图工具）** 是一个从零打造的独立 Windows 桌面截图与录屏工具（约 `480 KB` 单文件 `.exe`），采用深色极简视觉风格与原生 GDI `DIBSection` 高速渲染管线，内置 `.NET Framework 4.x` 系统编译器即可一键构建，无需任何第三方 NuGet 包或外部运行时。
+**Cool Shot（截图工具）** 是一个从零打造的独立 Windows 桌面截图与录屏工具（约 `530 KB` 单文件 `.exe`），采用深色极简视觉风格与原生 GDI `DIBSection` 高速渲染管线，内置 `.NET Framework 4.x` 系统编译器即可一键构建，无需任何第三方 NuGet 包或外部运行时。
 
 > 本项目聚焦流畅跟手的核心截图体验（**不包含 OCR 功能**），所有代码与矢量图标均为原创实现，不包含任何第三方私有二进制资源。
 
@@ -49,8 +49,9 @@
   - 呼出时顶部模式栏支持 **截图 / 录屏 / 长截图** 自由切换，选中区域后自动隐藏顶部栏；支持导出 **MP4** 与 **GIF**，统一提供 **`24 / 30 / 60 fps`** 三档帧率与清晰度。
   - **支持音频录制（MP4）**：可独立开启或静音 **系统声音** 与 **麦克风**（自动混音封装 AAC 音轨），录制中支持暂停/继续、取消、停止及实时鼠标光标。
   - 录制完成后自动弹出预览窗，支持画面与声音同步播放/暂停、进度跳转、**复制** 与 **下载**。
-- **置顶贴图**
-  - 一键将截图钉在桌面最上层（`Ctrl+T` / `Ctrl+P`），支持拖动、滚轮缩放（上限 `4096px`）、`Ctrl+滚轮` 调透明度、右键复制/另存为、双击或 `Esc` 关闭。
+- **钉在桌面（支持标注编辑）**
+  - 一键将截图钉在桌面最上层（`Ctrl+T` / `Ctrl+P`），支持拖动、滚轮锚定左上角缩放（左上角显示实时比例）、`Ctrl+滚轮` 调透明度。
+  - 悬停右上角提供编辑与关闭按钮，进入编辑态复用截图工具栏（矩形/椭圆/箭头/画笔/文字/马赛克、撤销/重做、二级属性栏与同款 Tooltip），并内置深色圆角右键菜单。
 - **系统托盘常驻与全局热键**
   - 默认 `Ctrl + Alt + A`，支持自定义热键（冲突检测并弹窗引导改键）、延迟 3 秒截图、开机自启。
 - **内置中英双语界面**
@@ -59,7 +60,7 @@
 ## 下载与快速开始
 
 ### 直接下载成品（推荐）
-前往 [GitHub Releases](https://github.com/coolcoolman/cool-snapshot/releases/latest) 下载 `CoolSnapshot.exe`（约 `410 KB`，免安装绿色单文件，双击即用）。
+前往 [GitHub Releases](https://github.com/coolcoolman/cool-shot/releases/latest) 下载 `Cool Shot.exe`（约 `530 KB`，免安装绿色单文件，双击即用）。
 
 ### 环境要求
 - Windows 10 / 11（64 位推荐）
@@ -68,12 +69,12 @@
 ### 一键编译
 
 ```bat
-git clone https://github.com/coolcoolman/cool-snapshot.git
-cd cool-snapshot
+git clone https://github.com/coolcoolman/cool-shot.git
+cd cool-shot
 build.bat
 ```
 
-编译成功后将生成 `截图工具.exe`（约 `410 KB`），双击即可驻留系统托盘。
+编译成功后将生成 `Cool Shot.exe`（约 `530 KB`），双击即可驻留系统托盘。
 
 ## 文档导航
 

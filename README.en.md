@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="docs/logo.png" width="88" height="88" alt="Cool Snapshot Logo" />
-  <h1>Cool Snapshot</h1>
-  <p>A lightweight, ultra-fast, zero-dependency native Windows screenshot tool with a clean dark UI</p>
+  <img src="docs/logo.png" width="88" height="88" alt="Cool Shot Logo" />
+  <h1>Cool Shot</h1>
+  <p>A lightweight, ultra-fast, zero-dependency native Windows screenshot, long capture, screen recording & pin tool</p>
   <p>
     <a href="./README.md">简体中文</a> | <strong>English</strong>
   </p>
@@ -17,7 +17,7 @@
 
 ## Overview
 
-**Cool Snapshot** is a standalone native Windows desktop screenshot & screen-recording utility (~`480 KB` single `.exe`) built from scratch with a dark minimalist UI and a high-speed GDI `DIBSection` rendering pipeline. It compiles directly with the built-in `.NET Framework 4.x` `csc.exe` compiler—no NuGet packages or external runtimes required.
+**Cool Shot** is a standalone native Windows desktop screenshot & screen-recording utility (~`530 KB` single `.exe`) built from scratch with a dark minimalist UI and a high-speed GDI `DIBSection` rendering pipeline. It compiles directly with the built-in `.NET Framework 4.x` `csc.exe` compiler—no NuGet packages or external runtimes required.
 
 > Focused on ultra-responsive core screenshot workflows (**no OCR**). All source code and vector toolbar icons are original implementations with no proprietary third-party binaries.
 
@@ -49,8 +49,9 @@
   - Top mode bar switches between **Shot / Record / Long** and automatically hides once a region is selected; exports **MP4** and **GIF** with **`24 / 30 / 60 fps`** presets.
   - **Audio recording (MP4)**: independently toggle **System Audio** and **Microphone** (real-time mixing into AAC audio), with Pause/Resume, Cancel, Stop, and live cursor capture.
   - Built-in preview window supports synchronized audio/video playback, seek, **Copy**, and **Download**.
-- **Always-on-Top Pin Windows**
-  - Pin screenshots on screen (`Ctrl+T` / `Ctrl+P`) with drag, wheel zoom (clamped to `4096px`), `Ctrl+Wheel` opacity, context menu copy/save, double-click or `Esc` close.
+- **Pin to Desktop (with Inline Annotation Editing)**
+  - Pin screenshots always on top (`Ctrl+T` / `Ctrl+P`) with drag, top-left anchored wheel zoom (live zoom percentage badge), and `Ctrl+Wheel` opacity.
+  - Hover top-right for Edit and Close buttons; edit mode reuses the screenshot toolbar (rectangle/ellipse/arrow/brush/text/mosaic, undo/redo, property bar & dark tooltips) alongside a matching dark rounded context menu.
 - **System Tray & Global Hotkey**
   - Default `Ctrl + Alt + A`, customizable hotkey with conflict detection, 3-second delayed capture, and launch-at-startup toggle.
 - **Built-in Bilingual UI (Chinese / English)**
@@ -59,7 +60,7 @@
 ## Download & Quick Start
 
 ### Prebuilt Binary (Recommended)
-Download `CoolSnapshot.exe` (~`410 KB`, portable single executable, no installer needed) from [GitHub Releases](https://github.com/coolcoolman/cool-snapshot/releases/latest).
+Download `Cool Shot.exe` (~`530 KB`, portable single executable, no installer needed) from [GitHub Releases](https://github.com/coolcoolman/cool-shot/releases/latest).
 
 ### Requirements
 - Windows 10 / 11
@@ -68,12 +69,12 @@ Download `CoolSnapshot.exe` (~`410 KB`, portable single executable, no installer
 ### Build from Source
 
 ```bat
-git clone https://github.com/coolcoolman/cool-snapshot.git
-cd cool-snapshot
+git clone https://github.com/coolcoolman/cool-shot.git
+cd cool-shot
 build.bat
 ```
 
-This produces `截图工具.exe` (~`410 KB`). Double-click it to launch into the system tray.
+This produces `Cool Shot.exe` (~`530 KB`). Double-click it to launch into the system tray.
 
 ## Documentation
 

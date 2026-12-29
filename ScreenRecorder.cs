@@ -1513,10 +1513,6 @@ namespace SnapShot
                 }
 
                 Bounds = new Rectangle(x, y, w, h);
-                using (GraphicsPath gp = IconHelper.RoundedRect(new RectangleF(0, 0, w, h), 8 * _s))
-                {
-                    Region = new Region(gp);
-                }
 
                 int btnH = (int)Math.Round(28 * _s);
                 int btnY = (h - btnH) / 2;
@@ -1535,13 +1531,13 @@ namespace SnapShot
                 _elapsedSec = sec;
                 _paused = paused;
                 _dotOn = dotOn;
-                Invalidate();
+                RenderLayered();
             }
 
             public void SetSaving(bool saving)
             {
                 _saving = saving;
-                Invalidate();
+                RenderLayered();
             }
 
             protected override bool ShowWithoutActivation { get { return true; } }
@@ -1550,13 +1546,21 @@ namespace SnapShot
                 base.OnShown(e);
                 try { NativeMethods.SetWindowDisplayAffinity(Handle, NativeMethods.WDA_EXCLUDEFROMCAPTURE); }
                 catch { }
+                RenderLayered();
+            }
+            private void RenderLayered()
+            {
+                IconHelper.UpdateLayeredRoundedPanel(this, 8 * _s,
+                    Color.FromArgb(245, 34, 35, 40),
+                    Color.FromArgb(46, 255, 255, 255),
+                    DrawBarContent);
             }
             protected override CreateParams CreateParams
             {
                 get
                 {
                     CreateParams cp = base.CreateParams;
-                    cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+                    cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_LAYERED;
                     return cp;
                 }
             }
@@ -1590,7 +1594,7 @@ namespace SnapShot
                 else if (_btnPause.Contains(e.Location)) _hoverId = "pause";
                 else _hoverId = "";
                 Cursor = string.IsNullOrEmpty(_hoverId) ? Cursors.Default : Cursors.Hand;
-                if (prev != _hoverId) Invalidate();
+                if (prev != _hoverId) RenderLayered();
             }
 
             protected override void OnMouseUp(MouseEventArgs e)
@@ -1599,18 +1603,8 @@ namespace SnapShot
                 _dragging = false;
             }
 
-            protected override void OnPaint(PaintEventArgs e)
+            private void DrawBarContent(Graphics g)
             {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-
-                using (Pen bd = new Pen(Color.FromArgb(46, 255, 255, 255), 1f))
-                using (GraphicsPath gp = IconHelper.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 8 * _s))
-                {
-                    g.DrawPath(bd, gp);
-                }
-
                 if (_saving)
                 {
                     string st = Lang.T("正在保存 ", "Saving ") + (_format == RecordFormat.Mp4 ? "MP4..." : "GIF...");
@@ -1655,38 +1649,13 @@ namespace SnapShot
                         fmtR.Y + (fmtR.Height - fsz.Height) / 2f + 0.5f);
                 }
 
-                // 暂停 / 继续按钮
+                // 暂停 / 继续按钮（4× 超采样高清统一图标）
                 DrawIconPill(g, _btnPause, _hoverId == "pause");
-                float pcx = _btnPause.X + _btnPause.Width / 2f;
-                float pcy = _btnPause.Y + _btnPause.Height / 2f;
-                if (_paused)
-                {
-                    PointF[] tri = new PointF[]
-                    {
-                        new PointF(pcx - 3.5f * _s, pcy - 5.5f * _s),
-                        new PointF(pcx - 3.5f * _s, pcy + 5.5f * _s),
-                        new PointF(pcx + 5.5f * _s, pcy)
-                    };
-                    g.FillPolygon(Brushes.White, tri);
-                }
-                else
-                {
-                    float bw = 3 * _s, bh = 11 * _s, bg = 3.5f * _s;
-                    g.FillRectangle(Brushes.White, pcx - bg / 2f - bw, pcy - bh / 2f, bw, bh);
-                    g.FillRectangle(Brushes.White, pcx + bg / 2f, pcy - bh / 2f, bw, bh);
-                }
+                IconHelper.DrawCrispIcon(g, _paused ? "play" : "pause", _btnPause, Color.White, _s);
 
-                // 取消按钮 ×
+                // 取消按钮 ×（4× 超采样高清统一图标）
                 DrawIconPill(g, _btnCancel, _hoverId == "cancel");
-                using (Pen xp = new Pen(Color.FromArgb(220, 224, 232), Math.Max(1.6f, 1.6f * _s)))
-                {
-                    xp.StartCap = LineCap.Round; xp.EndCap = LineCap.Round;
-                    float cx = _btnCancel.X + _btnCancel.Width / 2f;
-                    float cy = _btnCancel.Y + _btnCancel.Height / 2f;
-                    float r = 4.6f * _s;
-                    g.DrawLine(xp, cx - r, cy - r, cx + r, cy + r);
-                    g.DrawLine(xp, cx + r, cy - r, cx - r, cy + r);
-                }
+                IconHelper.DrawCrispIcon(g, "close_x", _btnCancel, Color.FromArgb(220, 224, 232), _s);
 
                 // 停止保存按钮
                 Color stopBg = (_hoverId == "stop") ? Color.FromArgb(255, 86, 92) : Color.FromArgb(236, 65, 72);
@@ -1699,11 +1668,11 @@ namespace SnapShot
                 using (SolidBrush sf = new SolidBrush(Color.White))
                 {
                     SizeF ssz = g.MeasureString(stopTxt, _fontSmall);
-                    float sq = 7.5f * _s;
-                    float total = sq + 5 * _s + ssz.Width;
+                    float sq = 12 * _s;
+                    float total = sq + 3 * _s + ssz.Width;
                     float sx = _btnStop.X + (_btnStop.Width - total) / 2f;
-                    g.FillRectangle(Brushes.White, sx, _btnStop.Y + (_btnStop.Height - sq) / 2f, sq, sq);
-                    g.DrawString(stopTxt, _fontSmall, sf, sx + sq + 5 * _s, _btnStop.Y + (_btnStop.Height - ssz.Height) / 2f + 0.5f);
+                    IconHelper.DrawCrispIcon(g, "stop_sq", sx + sq / 2f, _btnStop.Y + _btnStop.Height / 2f, Math.Max(14, (int)Math.Round(14 * _s)), Color.White, _s * 0.72f);
+                    g.DrawString(stopTxt, _fontSmall, sf, sx + sq + 3 * _s, _btnStop.Y + (_btnStop.Height - ssz.Height) / 2f + 0.5f);
                 }
             }
 
@@ -2058,7 +2027,7 @@ namespace SnapShot
             _worker.IsBackground = true;
             _worker.Priority = ThreadPriority.AboveNormal;
             _worker.SetApartmentState(ApartmentState.MTA);
-            _worker.Name = "CoolSnapshotRecorder";
+            _worker.Name = "CoolShotRecorder";
             _worker.Start();
         }
 
@@ -2466,7 +2435,7 @@ namespace SnapShot
                 TryDeleteTempFile(tempFile);
                 MessageBox.Show(
                     Lang.T("录屏保存失败：\r\n", "Recording failed:\r\n") + (err ?? Lang.T("未捕获到画面帧。", "No frames captured.")),
-                    Lang.T("截图工具", "Cool Snapshot"),
+                    Lang.T("截图工具", "Cool Shot"),
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }

@@ -1,4 +1,4 @@
-# Cool Snapshot 开发文档（简体中文）
+# Cool Shot 开发文档（简体中文）
 
 [返回 README](../README.md) | [English Development Guide](./DEVELOPMENT.en.md)
 
@@ -16,8 +16,8 @@
 ## 2. 目录结构
 
 ```text
-cool-snapshot/
-├── AssemblyInfo.cs           # 程序集元数据（产品名：截图工具）
+cool-shot/
+├── AssemblyInfo.cs           # 程序集元数据（产品名：Cool Shot）
 ├── Program.cs                # DPI 初始化、单实例 Mutex、全局异常日志 (%AppData%\SnapShot\error.log)
 ├── TrayApplicationContext.cs # 系统托盘、全局热键消息窗、延迟截图、预热调度与窗体生命周期
 ├── NativeMethods.cs          # Win32 / GDI / DWM P/Invoke、ScreenRegionCapturer、剪贴板 DIB+PNG
@@ -33,7 +33,7 @@ cool-snapshot/
 ├── HotkeySettingsForm.cs     # 深色圆角 DPI 自适应键帽式快捷键设置窗
 ├── app.manifest              # Per-Monitor DPI v2 & Common Controls v6 清单
 ├── app.ico / logo.png        # 嵌入应用图标资源
-├── build.bat                 # 一键编译脚本（生成 截图工具.exe）
+├── build.bat                 # 一键编译脚本（生成 Cool Shot.exe）
 ├── README.md / README.en.md  # 中英双语主页
 └── docs/                     # 中英使用文档与开发文档
 ```
@@ -121,7 +121,7 @@ build.bat
 ```powershell
 & "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output `
   /win32manifest:app.manifest /win32icon:app.ico /resource:app.ico,app.ico /resource:logo.png,logo.png `
-  /out:截图工具.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+  /out:Cool Shot.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
   AssemblyInfo.cs Program.cs NativeMethods.cs ConfigManager.cs IconHelper.cs Annotation.cs CaptureOverlayForm.cs LongCaptureForm.cs PinForm.cs HotkeySettingsForm.cs TrayApplicationContext.cs
 ```
 

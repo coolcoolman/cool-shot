@@ -1,4 +1,4 @@
-# Cool Snapshot Usage Guide (English)
+# Cool Shot Usage Guide (English)
 
 [Back to README](../README.en.md) | [中文使用文档](./USAGE.zh-CN.md)
 
@@ -6,7 +6,7 @@
 
 ## 1. Launch & System Tray
 
-1. Run `截图工具.exe`. It runs quietly in the Windows **system tray** (single-instance protected).
+1. Run `Cool Shot.exe`. It runs quietly in the Windows **system tray** (single-instance protected).
 2. **Left-click tray icon**: start capturing immediately.
 3. **Right-click tray icon**: open the tray menu:
    - **Capture Now** (displays current hotkey or conflict state)
@@ -124,11 +124,11 @@ After entering capture mode (using the clean default arrow cursor):
 
 ## 7. FAQ
 
-**Q: `Ctrl + Alt + A` triggers another app (e.g., QQ) instead of Cool Snapshot.**  
-A: Right-click the Cool Snapshot tray icon → **Hotkey Settings...** and assign a different shortcut (such as `Ctrl + Alt + S` or `F1`).
+**Q: `Ctrl + Alt + A` triggers another app (e.g., QQ) instead of Cool Shot.**  
+A: Right-click the Cool Shot tray icon → **Hotkey Settings...** and assign a different shortcut (such as `Ctrl + Alt + S` or `F1`).
 
 **Q: Why is there no OCR feature?**  
-A: Cool Snapshot intentionally focuses on ultra-fast, low-memory screenshot, annotation, pinning, and long-capture workflows with zero external dependencies (~`300 KB`).
+A: Cool Shot intentionally focuses on ultra-fast, low-memory screenshot, annotation, pinning, and long-capture workflows with zero external dependencies (~`530 KB`).
 
 **Q: Why does a very tall long capture open a Save dialog instead of copying to the clipboard?**  
 A: Windows clipboard limits can fail on ultra-tall bitmaps. Above `18,000 px`, the app safely prompts you to save as lossless `PNG`.

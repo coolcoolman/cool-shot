@@ -1118,10 +1118,6 @@ namespace SnapShot
                 }
 
                 Bounds = new Rectangle(x, y, w, h);
-                using (GraphicsPath gp = IconHelper.RoundedRect(new RectangleF(0, 0, w, h), 7 * s))
-                {
-                    Region = new Region(gp);
-                }
 
                 int by = (h - btnH) / 2;
                 int cx = pad;
@@ -1137,7 +1133,7 @@ namespace SnapShot
             public void SetAutoScrolling(bool running)
             {
                 _autoScrolling = running;
-                Invalidate();
+                RenderLayered();
             }
 
             protected override bool ShowWithoutActivation { get { return true; } }
@@ -1146,13 +1142,21 @@ namespace SnapShot
                 base.OnShown(e);
                 try { NativeMethods.SetWindowDisplayAffinity(Handle, NativeMethods.WDA_EXCLUDEFROMCAPTURE); }
                 catch { }
+                RenderLayered();
+            }
+            private void RenderLayered()
+            {
+                IconHelper.UpdateLayeredRoundedPanel(this, 7 * _s,
+                    Color.FromArgb(245, 34, 35, 40),
+                    Color.FromArgb(38, 255, 255, 255),
+                    DrawToolbarContent);
             }
             protected override CreateParams CreateParams
             {
                 get
                 {
                     CreateParams cp = base.CreateParams;
-                    cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+                    cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_LAYERED;
                     return cp;
                 }
             }
@@ -1167,7 +1171,7 @@ namespace SnapShot
                 else if (_btnOk.Contains(e.Location)) _hoverId = "ok";
                 else _hoverId = "";
                 Cursor = string.IsNullOrEmpty(_hoverId) ? Cursors.Default : Cursors.Hand;
-                if (prev != _hoverId) Invalidate();
+                if (prev != _hoverId) RenderLayered();
             }
 
             protected override void OnMouseDown(MouseEventArgs e)
@@ -1180,12 +1184,8 @@ namespace SnapShot
                 else if (_btnOk.Contains(e.Location)) { if (OnFinish != null) OnFinish(); }
             }
 
-            protected override void OnPaint(PaintEventArgs e)
+            private void DrawToolbarContent(Graphics g)
             {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-
                 Color autoBg = _autoScrolling
                     ? Color.FromArgb(0, 153, 255)
                     : (_hoverId == "auto" ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(24, 255, 255, 255));
@@ -1212,13 +1212,7 @@ namespace SnapShot
                 }
                 else
                 {
-                    PointF[] tri = new PointF[]
-                    {
-                        new PointF(ix - 3 * _s, iy - 5 * _s),
-                        new PointF(ix - 3 * _s, iy + 5 * _s),
-                        new PointF(ix + 5 * _s, iy)
-                    };
-                    g.FillPolygon(Brushes.White, tri);
+                    IconHelper.DrawCrispIcon(g, "play", ix, iy, Math.Max(14, (int)Math.Round(14 * _s)), Color.White, _s);
                 }
 
                 int sepX = _btnAuto.Right + (int)Math.Round(6 * _s);
@@ -1230,12 +1224,6 @@ namespace SnapShot
                 DrawIconBtn(g, _btnSave, "save", _hoverId == "save", Color.FromArgb(232, 234, 238));
                 DrawIconBtn(g, _btnCancel, "cancel", _hoverId == "cancel", Color.FromArgb(242, 80, 86));
                 DrawIconBtn(g, _btnOk, "ok", _hoverId == "ok", Color.FromArgb(34, 197, 94));
-
-                using (Pen bd = new Pen(Color.FromArgb(38, 255, 255, 255), 1f))
-                using (GraphicsPath gp = IconHelper.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 7 * _s))
-                {
-                    g.DrawPath(bd, gp);
-                }
             }
 
             private void DrawIconBtn(Graphics g, Rectangle b, string id, bool hover, Color c)
@@ -1248,38 +1236,7 @@ namespace SnapShot
                         g.FillPath(hb, hp);
                     }
                 }
-                float cx = b.X + b.Width / 2f;
-                float cy = b.Y + b.Height / 2f;
-                float u = 7.4f * _s;
-                using (Pen p = new Pen(c, Math.Max(1.8f, 1.8f * _s)))
-                {
-                    p.StartCap = LineCap.Round;
-                    p.EndCap = LineCap.Round;
-                    p.LineJoin = LineJoin.Round;
-                    if (id == "save")
-                    {
-                        g.DrawLine(p, cx, cy - u * 0.8f, cx, cy + u * 0.35f);
-                        g.DrawLine(p, cx - u * 0.45f, cy - u * 0.1f, cx, cy + u * 0.35f);
-                        g.DrawLine(p, cx + u * 0.45f, cy - u * 0.1f, cx, cy + u * 0.35f);
-                        g.DrawLine(p, cx - u * 0.78f, cy + u * 0.78f, cx + u * 0.78f, cy + u * 0.78f);
-                        g.DrawLine(p, cx - u * 0.78f, cy + u * 0.38f, cx - u * 0.78f, cy + u * 0.78f);
-                        g.DrawLine(p, cx + u * 0.78f, cy + u * 0.38f, cx + u * 0.78f, cy + u * 0.78f);
-                    }
-                    else if (id == "cancel")
-                    {
-                        g.DrawLine(p, cx - u * 0.68f, cy - u * 0.68f, cx + u * 0.68f, cy + u * 0.68f);
-                        g.DrawLine(p, cx + u * 0.68f, cy - u * 0.68f, cx - u * 0.68f, cy + u * 0.68f);
-                    }
-                    else if (id == "ok")
-                    {
-                        g.DrawLines(p, new PointF[]
-                        {
-                            new PointF(cx - u * 0.8f, cy + u * 0.06f),
-                            new PointF(cx - u * 0.2f, cy + u * 0.65f),
-                            new PointF(cx + u * 0.85f, cy - u * 0.56f)
-                        });
-                    }
-                }
+                IconHelper.DrawCrispIcon(g, id, b, c, _s);
             }
         }
 
@@ -1511,7 +1468,7 @@ namespace SnapShot
                     catch (Exception ex)
                     {
                         MessageBox.Show(Lang.T("保存长截图失败：\r\n", "Failed to save long screenshot:\r\n") + ex.Message,
-                            Lang.T("截图工具", "Cool Snapshot"),
+                            Lang.T("截图工具", "Cool Shot"),
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                 }
