@@ -60,7 +60,7 @@
 ## Download & Quick Start
 
 ### Prebuilt Binary (Recommended)
-Download `Cool Shot.exe` (~`530 KB`, portable single executable, no installer needed) from [GitHub Releases](https://github.com/coolcoolman/cool-shot/releases/latest).
+Download `CoolShot.exe` (~`530 KB`, portable single executable, no installer needed) from [GitHub Releases](https://github.com/coolcoolman/cool-shot/releases/latest).
 
 ### Requirements
 - Windows 10 / 11
@@ -74,7 +74,7 @@ cd cool-shot
 build.bat
 ```
 
-This produces `Cool Shot.exe` (~`530 KB`). Double-click it to launch into the system tray.
+This produces `CoolShot.exe` (~`530 KB`). Double-click it to launch into the system tray.
 
 ## Documentation
 

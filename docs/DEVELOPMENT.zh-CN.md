@@ -33,7 +33,7 @@ cool-shot/
 ├── HotkeySettingsForm.cs     # 深色圆角 DPI 自适应键帽式快捷键设置窗
 ├── app.manifest              # Per-Monitor DPI v2 & Common Controls v6 清单
 ├── app.ico / logo.png        # 嵌入应用图标资源
-├── build.bat                 # 一键编译脚本（生成 Cool Shot.exe）
+├── build.bat                 # 一键编译脚本（生成 CoolShot.exe）
 ├── README.md / README.en.md  # 中英双语主页
 └── docs/                     # 中英使用文档与开发文档
 ```
@@ -121,7 +121,7 @@ build.bat
 ```powershell
 & "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /optimize+ /platform:anycpu /utf8output `
   /win32manifest:app.manifest /win32icon:app.ico /resource:app.ico,app.ico /resource:logo.png,logo.png `
-  /out:Cool Shot.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+  /out:CoolShot.exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
   AssemblyInfo.cs Program.cs NativeMethods.cs ConfigManager.cs IconHelper.cs Annotation.cs CaptureOverlayForm.cs LongCaptureForm.cs PinForm.cs HotkeySettingsForm.cs TrayApplicationContext.cs
 ```
 

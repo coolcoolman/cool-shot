@@ -6,7 +6,7 @@
 
 ## 1. Launch & System Tray
 
-1. Run `Cool Shot.exe`. It runs quietly in the Windows **system tray** (single-instance protected).
+1. Run `CoolShot.exe`. It runs quietly in the Windows **system tray** (single-instance protected).
 2. **Left-click tray icon**: start capturing immediately.
 3. **Right-click tray icon**: open the tray menu:
    - **Capture Now** (displays current hotkey or conflict state)

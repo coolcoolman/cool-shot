@@ -60,7 +60,7 @@
 ## 下载与快速开始
 
 ### 直接下载成品（推荐）
-前往 [GitHub Releases](https://github.com/coolcoolman/cool-shot/releases/latest) 下载 `Cool Shot.exe`（约 `530 KB`，免安装绿色单文件，双击即用）。
+前往 [GitHub Releases](https://github.com/coolcoolman/cool-shot/releases/latest) 下载 `CoolShot.exe`（约 `530 KB`，免安装绿色单文件，双击即用）。
 
 ### 环境要求
 - Windows 10 / 11（64 位推荐）
@@ -74,7 +74,7 @@ cd cool-shot
 build.bat
 ```
 
-编译成功后将生成 `Cool Shot.exe`（约 `530 KB`），双击即可驻留系统托盘。
+编译成功后将生成 `CoolShot.exe`（约 `530 KB`），双击即可驻留系统托盘。
 
 ## 文档导航
 
