@@ -19,13 +19,19 @@ namespace SnapShot
         private const uint MF_VERSION = 0x00020070;
         private const uint MFSTARTUP_NOSOCKET = 0x1;
         private const uint MF_SOURCE_READER_FIRST_VIDEO_STREAM = 0xFFFFFFFC;
+        private const uint MF_SOURCE_READER_FIRST_AUDIO_STREAM = 0xFFFFFFFD;
         private const uint MF_SOURCE_READERF_ENDOFSTREAM = 0x00000002;
         private const uint MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED = 0x00000020;
 
         private static readonly Guid MFMediaType_Video = new Guid("73646976-0000-0010-8000-00AA00389B71");
+        private static readonly Guid MFMediaType_Audio = new Guid("73647561-0000-0010-8000-00AA00389B71");
         private static readonly Guid MFVideoFormat_RGB32 = new Guid("00000016-0000-0010-8000-00AA00389B71");
+        private static readonly Guid MFAudioFormat_PCM = new Guid("00000001-0000-0010-8000-00AA00389B71");
         private static readonly Guid MF_MT_MAJOR_TYPE = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
         private static readonly Guid MF_MT_SUBTYPE = new Guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
+        private static readonly Guid MF_MT_AUDIO_NUM_CHANNELS = new Guid("37e48bf5-645e-4c5b-89de-ada9e29b696a");
+        private static readonly Guid MF_MT_AUDIO_SAMPLES_PER_SECOND = new Guid("5faeeae7-0290-4c31-9e8a-c534f68d9dba");
+        private static readonly Guid MF_MT_AUDIO_BITS_PER_SAMPLE = new Guid("f2deb57f-40fa-4764-aa33-ed4f2d1ff669");
         private static readonly Guid MF_MT_FRAME_SIZE = new Guid("1652c33d-d6b2-4012-b834-72030849a37d");
         private static readonly Guid MF_MT_FRAME_RATE = new Guid("c459a2e8-3d2c-4e44-b132-fee5156c7bb0");
         private static readonly Guid MF_MT_DEFAULT_STRIDE = new Guid("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
@@ -207,10 +213,17 @@ namespace SnapShot
         private int _defaultStride;
         private double _fps = 15.0;
         private long _durationHns = 0;
+        private IMFSourceReader _audioReader;
+        private bool _hasAudio = false;
+        private int _audioSampleRate = 48000;
+        private int _audioChannels = 2;
 
         public int Width { get { return _width; } }
         public int Height { get { return _height; } }
         public double Fps { get { return _fps; } }
+        public bool HasAudio { get { return _hasAudio; } }
+        public int AudioSampleRate { get { return _audioSampleRate; } }
+        public int AudioChannels { get { return _audioChannels; } }
         public TimeSpan Duration { get { return TimeSpan.FromTicks(Math.Max(0, _durationHns)); } }
 
         private void UpdateCurrentMediaInfo()
@@ -328,6 +341,52 @@ namespace SnapShot
                 {
                     _durationHns = pv.hVal;
                 }
+
+                // 可选初始化独立纯软件音频解码器（用于预览窗同步播声，无音轨自动静默跳过）
+                IMFMediaType audWant = null;
+                IMFMediaType audCur = null;
+                try
+                {
+                    if (MFCreateSourceReaderFromURL(path, attrs, out _audioReader) == 0 && _audioReader != null)
+                    {
+                        _audioReader.SetStreamSelection(MF_SOURCE_READER_FIRST_VIDEO_STREAM, false);
+                        if (_audioReader.SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM, true) == 0 &&
+                            MFCreateMediaType(out audWant) == 0)
+                        {
+                            Guid gAud = MFMediaType_Audio;
+                            Guid gPcm = MFAudioFormat_PCM;
+                            Guid gBits = MF_MT_AUDIO_BITS_PER_SAMPLE;
+                            Guid gRate = MF_MT_AUDIO_SAMPLES_PER_SECOND;
+                            Guid gCh = MF_MT_AUDIO_NUM_CHANNELS;
+                            audWant.SetGUID(ref gMaj, ref gAud);
+                            audWant.SetGUID(ref gSub, ref gPcm);
+                            audWant.SetUINT32(ref gBits, 16);
+                            audWant.SetUINT32(ref gRate, 48000);
+                            audWant.SetUINT32(ref gCh, 2);
+                            if (_audioReader.SetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM, IntPtr.Zero, audWant) == 0)
+                            {
+                                if (_audioReader.GetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM, out audCur) == 0 && audCur != null)
+                                {
+                                    uint sr, ch;
+                                    if (audCur.GetUINT32(ref gRate, out sr) == 0 && sr > 0) _audioSampleRate = (int)sr;
+                                    if (audCur.GetUINT32(ref gCh, out ch) == 0 && ch > 0) _audioChannels = (int)ch;
+                                }
+                                _hasAudio = true;
+                            }
+                        }
+                    }
+                }
+                catch { _hasAudio = false; }
+                finally
+                {
+                    if (audCur != null) Marshal.ReleaseComObject(audCur);
+                    if (audWant != null) Marshal.ReleaseComObject(audWant);
+                    if (!_hasAudio && _audioReader != null)
+                    {
+                        Marshal.ReleaseComObject(_audioReader);
+                        _audioReader = null;
+                    }
+                }
             }
             catch
             {
@@ -348,7 +407,60 @@ namespace SnapShot
             pv.vt = 20; // VT_I8
             pv.hVal = Math.Max(0, pos.Ticks);
             Guid fmt = GUID_NULL;
+            if (_audioReader != null)
+            {
+                try { _audioReader.SetCurrentPosition(ref fmt, ref pv); } catch { }
+            }
             return _reader.SetCurrentPosition(ref fmt, ref pv) >= 0;
+        }
+
+        public bool ReadNextAudio(out byte[] pcmBytes, out int byteCount, out TimeSpan timestamp, out bool endOfStream)
+        {
+            pcmBytes = null;
+            byteCount = 0;
+            timestamp = TimeSpan.Zero;
+            endOfStream = false;
+            if (_disposed || !_hasAudio || _audioReader == null) { endOfStream = true; return false; }
+
+            uint actualStream, flags;
+            long ts;
+            IMFSample sample;
+            int hr = _audioReader.ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, out actualStream, out flags, out ts, out sample);
+            if (hr < 0) return false;
+            if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0)
+            {
+                endOfStream = true;
+                if (sample != null) Marshal.ReleaseComObject(sample);
+                return false;
+            }
+            if (sample == null) return false;
+
+            IMFMediaBuffer buf = null;
+            try
+            {
+                if (sample.ConvertToContiguousBuffer(out buf) < 0 || buf == null) return false;
+                IntPtr pData;
+                uint maxLen, curLen;
+                if (buf.Lock(out pData, out maxLen, out curLen) < 0) return false;
+                try
+                {
+                    if (curLen > 0)
+                    {
+                        pcmBytes = new byte[curLen];
+                        Marshal.Copy(pData, pcmBytes, 0, (int)curLen);
+                        byteCount = (int)curLen;
+                        timestamp = TimeSpan.FromTicks(Math.Max(0, ts));
+                        return true;
+                    }
+                    return false;
+                }
+                finally { buf.Unlock(); }
+            }
+            finally
+            {
+                if (buf != null) Marshal.ReleaseComObject(buf);
+                Marshal.ReleaseComObject(sample);
+            }
         }
 
         public bool ReadNextFrame(Bitmap target, out TimeSpan timestamp, out bool endOfStream)
@@ -476,6 +588,11 @@ namespace SnapShot
         {
             if (_disposed) return;
             _disposed = true;
+            if (_audioReader != null)
+            {
+                Marshal.ReleaseComObject(_audioReader);
+                _audioReader = null;
+            }
             if (_reader != null)
             {
                 Marshal.ReleaseComObject(_reader);
@@ -522,8 +639,10 @@ namespace SnapShot
         private Point _dragStartMouse;
         private Point _dragStartWin;
 
-        // 纯软件 MP4 播放
+        // 纯软件 MP4 播放（含独立 waveOut 音轨同步）
         private SoftwareMp4Reader _mp4Reader;
+        private WaveOutPlayer _waveOut;
+        private TimeSpan _audioPos = TimeSpan.Zero;
         private Bitmap _frameBmp;
         private Timer _playTimer;
         private bool _isPlaying = true;
@@ -868,9 +987,14 @@ namespace SnapShot
 
                 _playClock.Restart();
                 _playBaseMs = 0;
+                if (_mp4Reader.HasAudio)
+                {
+                    try { _waveOut = new WaveOutPlayer(_mp4Reader.AudioSampleRate, _mp4Reader.AudioChannels, 16); }
+                    catch { _waveOut = null; }
+                }
 
                 _playTimer = new Timer();
-                _playTimer.Interval = 16; // 高频检测 + 墙钟同步，确保 30fps 预览不偏慢
+                _playTimer.Interval = 16; // 高频检测 + 墙钟同步，确保 60fps 预览丝滑不偏慢
                 _playTimer.Tick += delegate { AdvanceMp4Frame(); };
                 _playTimer.Start();
             }
@@ -880,24 +1004,44 @@ namespace SnapShot
             }
         }
 
+        private void PumpAudioTo(double targetMs)
+        {
+            if (_mp4Reader == null || _waveOut == null || !_mp4Reader.HasAudio || !_waveOut.IsOpen) return;
+            double leadMs = targetMs + 160.0; // 提前缓冲 160ms 防断音
+            for (int i = 0; i < 10 && _audioPos.TotalMilliseconds < leadMs; i++)
+            {
+                byte[] pcm; int n; TimeSpan ats; bool aeos;
+                if (_mp4Reader.ReadNextAudio(out pcm, out n, out ats, out aeos))
+                {
+                    _waveOut.WritePcm(pcm, 0, n);
+                    _audioPos = ats;
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }
+
         private void AdvanceMp4Frame()
         {
             if (_cleaned || !_isPlaying || _mp4Reader == null || _frameBmp == null) return;
             double targetMs = _playBaseMs + _playClock.Elapsed.TotalMilliseconds;
-            if (_currPos.TotalMilliseconds > targetMs + 6.0) return;
+            PumpAudioTo(targetMs);
+            if (_currPos.TotalMilliseconds > targetMs + 5.0) return;
 
             bool updated = false;
             bool eos = false;
             TimeSpan ts = _currPos;
-            // 按墙钟追帧（单次最多追 3 帧，避免卡顿 UI 线程）
-            for (int i = 0; i < 3; i++)
+            // 按墙钟追帧（单次最多追 4 帧，流畅支持 60fps MP4 预览）
+            for (int i = 0; i < 4; i++)
             {
                 if (_mp4Reader.ReadNextFrame(_frameBmp, out ts, out eos))
                 {
                     _currPos = ts;
                     if (_currPos > _totalDur) _totalDur = _currPos;
                     updated = true;
-                    if (_currPos.TotalMilliseconds >= targetMs - 4.0) break;
+                    if (_currPos.TotalMilliseconds >= targetMs - 3.0) break;
                 }
                 else
                 {
@@ -914,6 +1058,8 @@ namespace SnapShot
             {
                 // 循环播放
                 _mp4Reader.Seek(TimeSpan.Zero);
+                if (_waveOut != null) _waveOut.Reset();
+                _audioPos = TimeSpan.Zero;
                 _currPos = TimeSpan.Zero;
                 _playBaseMs = 0;
                 _playClock.Restart();
@@ -929,7 +1075,16 @@ namespace SnapShot
         {
             if (_mp4Reader == null || _cleaned) return;
             _isPlaying = !_isPlaying;
-            if (_isPlaying) { _playBaseMs = _currPos.TotalMilliseconds; _playClock.Restart(); }
+            if (_isPlaying)
+            {
+                _playBaseMs = _currPos.TotalMilliseconds;
+                _playClock.Restart();
+                if (_waveOut != null) _waveOut.Resume();
+            }
+            else
+            {
+                if (_waveOut != null) _waveOut.Pause();
+            }
             if (!_playBarRect.IsEmpty) Invalidate(_playBarRect);
         }
 
@@ -942,6 +1097,8 @@ namespace SnapShot
             TimeSpan target = TimeSpan.FromMilliseconds(_totalDur.TotalMilliseconds * ratio);
             if (_mp4Reader.Seek(target))
             {
+                if (_waveOut != null) _waveOut.Reset();
+                _audioPos = target;
                 TimeSpan ts;
                 bool eos;
                 _mp4Reader.ReadNextFrame(_frameBmp, out ts, out eos);
@@ -1295,6 +1452,7 @@ namespace SnapShot
             if (_playTimer != null) { _playTimer.Stop(); _playTimer.Dispose(); _playTimer = null; }
             if (_toastTimer != null) { _toastTimer.Stop(); _toastTimer.Dispose(); _toastTimer = null; }
             if (_toastForm != null) { if (!_toastForm.IsDisposed) _toastForm.Close(); _toastForm.Dispose(); _toastForm = null; }
+            if (_waveOut != null) { _waveOut.Dispose(); _waveOut = null; }
             if (_mp4Reader != null) { _mp4Reader.Dispose(); _mp4Reader = null; }
             if (_frameBmp != null) { _frameBmp.Dispose(); _frameBmp = null; }
             if (_gifBox != null)

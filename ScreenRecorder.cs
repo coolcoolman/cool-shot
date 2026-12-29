@@ -40,11 +40,21 @@ namespace SnapShot
         private const uint MFSTARTUP_NOSOCKET = 0x1;
 
         private static readonly Guid MFMediaType_Video = new Guid("73646976-0000-0010-8000-00AA00389B71");
+        private static readonly Guid MFMediaType_Audio = new Guid("73647561-0000-0010-8000-00AA00389B71");
         private static readonly Guid MFVideoFormat_H264 = new Guid("34363248-0000-0010-8000-00AA00389B71");
         private static readonly Guid MFVideoFormat_RGB32 = new Guid("00000016-0000-0010-8000-00AA00389B71");
+        private static readonly Guid MFAudioFormat_PCM = new Guid("00000001-0000-0010-8000-00AA00389B71");
+        private static readonly Guid MFAudioFormat_AAC = new Guid("00001610-0000-0010-8000-00AA00389B71");
 
         private static readonly Guid MF_MT_MAJOR_TYPE = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
         private static readonly Guid MF_MT_SUBTYPE = new Guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
+        private static readonly Guid MF_MT_AUDIO_NUM_CHANNELS = new Guid("37e48bf5-645e-4c5b-89de-ada9e29b696a");
+        private static readonly Guid MF_MT_AUDIO_SAMPLES_PER_SECOND = new Guid("5faeeae7-0290-4c31-9e8a-c534f68d9dba");
+        private static readonly Guid MF_MT_AUDIO_BITS_PER_SAMPLE = new Guid("f2deb57f-40fa-4764-aa33-ed4f2d1ff669");
+        private static readonly Guid MF_MT_AUDIO_BLOCK_ALIGNMENT = new Guid("322de230-9eeb-43bd-ab7a-ff412251541d");
+        private static readonly Guid MF_MT_AUDIO_AVG_BYTES_PER_SECOND = new Guid("1aab75c8-cfef-451c-ab95-ac034b8e1731");
+        private static readonly Guid MF_MT_AAC_PAYLOAD_TYPE = new Guid("bfbfdb38-4c00-445e-8970-d33b8c04d572");
+        private static readonly Guid MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION = new Guid("7632f0e6-9538-4d61-acda-ea29c8c14456");
         private static readonly Guid MF_MT_AVG_BITRATE = new Guid("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
         private static readonly Guid MF_MT_INTERLACE_MODE = new Guid("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
         private static readonly Guid MF_MT_FRAME_SIZE = new Guid("1652c33d-d6b2-4012-b834-72030849a37d");
@@ -220,8 +230,11 @@ namespace SnapShot
         private readonly int _fps;
         private readonly int _stride;
         private readonly long _frameDurationHns;
+        private readonly object _writeLock = new object();
         private IMFSinkWriter _writer;
         private uint _streamIndex;
+        private uint _audioStreamIndex;
+        private bool _audioEnabled = false;
         private bool _mfStarted = false;
         private bool _finalized = false;
         private bool _hasSample = false;
@@ -230,6 +243,7 @@ namespace SnapShot
         public int Width { get { return _width; } }
         public int Height { get { return _height; } }
         public int Fps { get { return _fps; } }
+        public bool HasAudioTrack { get { return _audioEnabled; } }
 
         private static ulong Pack2UInt32(uint high, uint low)
         {
@@ -245,6 +259,11 @@ namespace SnapShot
         }
 
         public Mp4SinkWriterEncoder(string outputPath, int width, int height, int fps, int bitrate)
+            : this(outputPath, width, height, fps, bitrate, false)
+        {
+        }
+
+        public Mp4SinkWriterEncoder(string outputPath, int width, int height, int fps, int bitrate, bool enableAudio)
         {
             // H.264 要求宽高必须为偶数
             _width = Math.Max(16, width & ~1);
@@ -319,6 +338,65 @@ namespace SnapShot
                 inType.SetUINT32(ref gTrans, MFVideoTransFunc_709);
                 inType.SetUINT32(ref gRange, MFNominalRange_0_255);
                 CheckHr(_writer.SetInputMediaType(_streamIndex, inType, null), "SetInputMediaType");
+
+                // 可选添加 AAC 立体声音轨（48kHz / 160kbps），若当前系统不支持则优雅降级为纯画面
+                if (enableAudio)
+                {
+                    IMFMediaType aOut = null;
+                    IMFMediaType aIn = null;
+                    try
+                    {
+                        if (MFCreateMediaType(out aOut) == 0 && MFCreateMediaType(out aIn) == 0)
+                        {
+                            Guid gAud = MFMediaType_Audio;
+                            Guid gAac = MFAudioFormat_AAC;
+                            Guid gPcm = MFAudioFormat_PCM;
+                            Guid gCh = MF_MT_AUDIO_NUM_CHANNELS;
+                            Guid gRate = MF_MT_AUDIO_SAMPLES_PER_SECOND;
+                            Guid gBits = MF_MT_AUDIO_BITS_PER_SAMPLE;
+                            Guid gAlign = MF_MT_AUDIO_BLOCK_ALIGNMENT;
+                            Guid gAvgBytes = MF_MT_AUDIO_AVG_BYTES_PER_SECOND;
+                            Guid gPayload = MF_MT_AAC_PAYLOAD_TYPE;
+                            Guid gAacProf = MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION;
+
+                            uint sr = (uint)WasapiAudioSource.TargetSampleRate;
+                            uint ch = (uint)WasapiAudioSource.TargetChannels;
+
+                            aOut.SetGUID(ref gMajor, ref gAud);
+                            aOut.SetGUID(ref gSub, ref gAac);
+                            aOut.SetUINT32(ref gBits, 16);
+                            aOut.SetUINT32(ref gCh, ch);
+                            aOut.SetUINT32(ref gRate, sr);
+                            aOut.SetUINT32(ref gAvgBytes, 20000); // 160 kbps AAC-LC
+                            aOut.SetUINT32(ref gPayload, 0);     // raw AAC for MP4 container
+                            aOut.SetUINT32(ref gAacProf, 0x29);  // AAC-LC Level 2
+
+                            uint aIdx;
+                            if (_writer.AddStream(aOut, out aIdx) == 0)
+                            {
+                                aIn.SetGUID(ref gMajor, ref gAud);
+                                aIn.SetGUID(ref gSub, ref gPcm);
+                                aIn.SetUINT32(ref gBits, 16);
+                                aIn.SetUINT32(ref gCh, ch);
+                                aIn.SetUINT32(ref gRate, sr);
+                                aIn.SetUINT32(ref gAlign, ch * 2);
+                                aIn.SetUINT32(ref gAvgBytes, sr * ch * 2);
+                                CheckHr(_writer.SetInputMediaType(aIdx, aIn, null), "SetInputMediaType(audio)");
+                                _audioStreamIndex = aIdx;
+                                _audioEnabled = true;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        _audioEnabled = false;
+                    }
+                    finally
+                    {
+                        if (aIn != null) Marshal.ReleaseComObject(aIn);
+                        if (aOut != null) Marshal.ReleaseComObject(aOut);
+                    }
+                }
 
                 CheckHr(_writer.BeginWriting(), "BeginWriting");
             }
@@ -426,9 +504,51 @@ namespace SnapShot
                 CheckHr(sample.AddBuffer(buf), "AddBuffer");
                 CheckHr(sample.SetSampleTime(timestampHns), "SetSampleTime");
                 CheckHr(sample.SetSampleDuration(durationHns > 0 ? durationHns : _frameDurationHns), "SetSampleDuration");
-                CheckHr(_writer.WriteSample(_streamIndex, sample), "WriteSample");
-                _hasSample = true;
+                lock (_writeLock)
+                {
+                    if (_disposed || _finalized || _writer == null) return;
+                    CheckHr(_writer.WriteSample(_streamIndex, sample), "WriteSample");
+                    _hasSample = true;
+                }
             }
+            finally
+            {
+                if (sample != null) Marshal.ReleaseComObject(sample);
+                if (buf != null) Marshal.ReleaseComObject(buf);
+            }
+        }
+
+        public void WriteAudioPcm16(byte[] pcm16, int byteCount, long timestampHns, long durationHns)
+        {
+            if (!_audioEnabled || _disposed || _finalized || _writer == null || pcm16 == null || byteCount <= 0) return;
+            IMFMediaBuffer buf = null;
+            IMFSample sample = null;
+            try
+            {
+                if (MFCreateMemoryBuffer((uint)byteCount, out buf) < 0) return;
+                IntPtr pData;
+                uint maxLen, curLen;
+                if (buf.Lock(out pData, out maxLen, out curLen) < 0) return;
+                try
+                {
+                    Marshal.Copy(pcm16, 0, pData, byteCount);
+                }
+                finally
+                {
+                    buf.Unlock();
+                }
+                buf.SetCurrentLength((uint)byteCount);
+                if (MFCreateSample(out sample) < 0) return;
+                sample.AddBuffer(buf);
+                sample.SetSampleTime(timestampHns);
+                sample.SetSampleDuration(Math.Max(10000L, durationHns));
+                lock (_writeLock)
+                {
+                    if (_disposed || _finalized || _writer == null) return;
+                    _writer.WriteSample(_audioStreamIndex, sample);
+                }
+            }
+            catch { }
             finally
             {
                 if (sample != null) Marshal.ReleaseComObject(sample);
@@ -438,11 +558,14 @@ namespace SnapShot
 
         public void FinalizeFile()
         {
-            if (_disposed || _finalized || _writer == null) return;
-            _finalized = true;
-            if (_hasSample)
+            lock (_writeLock)
             {
-                _writer.DoFinalize();
+                if (_disposed || _finalized || _writer == null) return;
+                _finalized = true;
+                if (_hasSample)
+                {
+                    _writer.DoFinalize();
+                }
             }
         }
 
@@ -616,16 +739,19 @@ namespace SnapShot
                         if (x1 <= x0) x1 = x0 + 1;
                         if (x1 > srcW) x1 = srcW;
 
+                        int yStep = (y1 - y0 > 2) ? 2 : 1;
+                        int xStep = (x1 - x0 > 2) ? 2 : 1;
                         int sr = 0, sg = 0, sb = 0, cnt = 0;
-                        for (int sy = y0; sy < y1; sy++)
+                        for (int sy = y0; sy < y1; sy += yStep)
                         {
                             int si = sy * srcStride + x0 * 4;
-                            for (int sx = x0; sx < x1; sx++)
+                            int xInc = xStep * 4;
+                            for (int sx = x0; sx < x1; sx += xStep)
                             {
                                 sr += bgrx[si + 2];
                                 sg += bgrx[si + 1];
                                 sb += bgrx[si];
-                                si += 4;
+                                si += xInc;
                                 cnt++;
                             }
                         }
@@ -794,7 +920,7 @@ namespace SnapShot
             Array.Clear(_histB, 0, 32768);
 
             int area = fw * fh;
-            int step = (area > 1200000) ? 2 : 1;
+            int step = (area > 1000000) ? 4 : (area > 500000 ? 3 : (area > 150000 ? 2 : 1));
 
             for (int y = ly; y < ly + fh; y += step)
             {
@@ -1006,7 +1132,8 @@ namespace SnapShot
                     int g = origG + (_errCurG[ex] >> 4);
                     int b = origB + (_errCurB[ex] >> 4);
 
-                    int idx = FindNearestExact(r, g, b, palette, lookup, palCount);
+                    // 使用 O(1) 15-bit 懒缓存查表（彻底消灭视频帧逐像素暴力遍历 256 色的严重性能黑洞！）
+                    int idx = FindNearestColor(r, g, b, palette, lookup, palCount);
                     sub[rowDst + x] = (byte)idx;
 
                     int pi = idx * 3;
@@ -1014,26 +1141,22 @@ namespace SnapShot
                     int pg = palette[pi + 1];
                     int pb = palette[pi + 2];
 
-                    // 只有存在真实可见色差时才施加温和扩散（约 75%），平滑渐变无色带且纯色背景/文字边缘保持干净锐利！
+                    // 极速 Sierra-Lite 3-tap 误差扩散（纯位移运算，兼顾平滑渐变与高帧率视频录制！）
                     int er = origR - pr;
                     int eg = origG - pg;
                     int eb = origB - pb;
                     int rawDist = er * er + eg * eg + eb * eb;
-                    if (rawDist > 12 && rawDist < 4800)
+                    if (rawDist > 16 && rawDist < 4800)
                     {
-                        er = (er * 12) >> 4;
-                        eg = (eg * 12) >> 4;
-                        eb = (eb * 12) >> 4;
-                        if (er > 40) er = 40; else if (er < -40) er = -40;
-                        if (eg > 40) eg = 40; else if (eg < -40) eg = -40;
-                        if (eb > 40) eb = 40; else if (eb < -40) eb = -40;
-
+                        if (er > 48) er = 48; else if (er < -48) er = -48;
+                        if (eg > 48) eg = 48; else if (eg < -48) eg = -48;
+                        if (eb > 48) eb = 48; else if (eb < -48) eb = -48;
+                        // 缩放至约 62.5% 强度并复用 >> 4 读取（right: +5, down-left: +2, down: +3）
                         int nx = ex + xStep;
                         int px = ex - xStep;
-                        _errCurR[nx] += er * 7; _errCurG[nx] += eg * 7; _errCurB[nx] += eb * 7;
-                        _errNxtR[px] += er * 3; _errNxtG[px] += eg * 3; _errNxtB[px] += eb * 3;
-                        _errNxtR[ex] += er * 5; _errNxtG[ex] += eg * 5; _errNxtB[ex] += eb * 5;
-                        _errNxtR[nx] += er;     _errNxtG[nx] += eg;     _errNxtB[nx] += eb;
+                        _errCurR[nx] += er * 5; _errCurG[nx] += eg * 5; _errCurB[nx] += eb * 5;
+                        _errNxtR[px] += er * 2; _errNxtG[px] += eg * 2; _errNxtB[px] += eb * 2;
+                        _errNxtR[ex] += er * 3; _errNxtG[ex] += eg * 3; _errNxtB[ex] += eb * 3;
                     }
                 }
 
@@ -1786,6 +1909,8 @@ namespace SnapShot
         private bool _inCountdown = true;
         private readonly Stopwatch _countdownClock = new Stopwatch();
         private bool _enableCountdown = true;
+        private bool _enableSystemAudio = true;
+        private bool _enableMicAudio = false;
 
         private Thread _worker;
         private volatile bool _stopRequested = false;
@@ -1803,6 +1928,12 @@ namespace SnapShot
         public void SetEnableCountdown(bool enable)
         {
             _enableCountdown = enable;
+        }
+
+        public void SetAudioOptions(bool systemAudio, bool micAudio)
+        {
+            _enableSystemAudio = systemAudio;
+            _enableMicAudio = micAudio;
         }
 
         public ScreenRecordSession(Rectangle screenRect, RecordFormat format, RecordQuality quality)
@@ -1925,6 +2056,7 @@ namespace SnapShot
 
             _worker = new Thread(RecordLoop);
             _worker.IsBackground = true;
+            _worker.Priority = ThreadPriority.AboveNormal;
             _worker.SetApartmentState(ApartmentState.MTA);
             _worker.Name = "CoolSnapshotRecorder";
             _worker.Start();
@@ -1932,13 +2064,22 @@ namespace SnapShot
 
         private static int ComputeAdaptiveBitrate(int w, int h, int fps, RecordQuality q)
         {
-            double bpp = (q == RecordQuality.SD) ? 0.12 : (q == RecordQuality.HD ? 0.18 : 0.28);
-            long raw = (long)Math.Round(w * (double)h * fps * bpp);
-            long minB = (q == RecordQuality.SD) ? 1500000L : (q == RecordQuality.HD ? 3000000L : 6000000L);
-            long maxB = (q == RecordQuality.SD) ? 6000000L : (q == RecordQuality.HD ? 12000000L : 22000000L);
+            double bpp = (q == RecordQuality.SD) ? 0.12 : (q == RecordQuality.HD ? 0.18 : 0.24);
+            // 60fps 下用 sqrt 平滑缩放码率，兼顾超清画质与体积
+            double effFps = 30.0 * Math.Sqrt(Math.Max(15, fps) / 30.0);
+            long raw = (long)Math.Round(w * (double)h * effFps * bpp);
+            long minB = (q == RecordQuality.SD) ? 2000000L : (q == RecordQuality.HD ? 4000000L : 8000000L);
+            long maxB = (q == RecordQuality.SD) ? 8000000L : (q == RecordQuality.HD ? 14000000L : 24000000L);
             if (raw < minB) raw = minB;
             if (raw > maxB) raw = maxB;
             return (int)raw;
+        }
+
+        private sealed class VideoPacket
+        {
+            public byte[] Data;
+            public long TimestampHns;
+            public long DurationHns;
         }
 
         private void RecordLoop()
@@ -1946,59 +2087,181 @@ namespace SnapShot
             bool timerBoosted = false;
             try
             {
-                // 提升 Windows 线程调度定时器精度至 1ms（默认 15.6ms 会导致 30fps 录制严重抖动掉帧）
+                // 提升 Windows 线程调度定时器精度至 1ms（默认 15.6ms 会导致 30/60fps 严重抖动掉帧）
                 timerBoosted = (NativeMethods.timeBeginPeriod(1) == 0);
 
                 if (_format == RecordFormat.Mp4)
                 {
-                    int fps = (_quality == RecordQuality.SD) ? 15 : (_quality == RecordQuality.HD ? 24 : 30);
+                    int fps = (_quality == RecordQuality.SD) ? 24 : (_quality == RecordQuality.HD ? 30 : 60);
                     int bitrate = ComputeAdaptiveBitrate(_captureRect.Width, _captureRect.Height, fps, _quality);
                     double frameIntervalMs = 1000.0 / fps;
                     long defaultDurHns = 10000000L / fps;
+                    bool wantAudio = _enableSystemAudio || _enableMicAudio;
+
+                    AudioMixerEngine mixer = null;
+                    if (wantAudio)
+                    {
+                        try
+                        {
+                            mixer = new AudioMixerEngine(_enableSystemAudio, _enableMicAudio);
+                            if (!mixer.HasAnySource) { mixer.Dispose(); mixer = null; }
+                        }
+                        catch
+                        {
+                            if (mixer != null) { mixer.Dispose(); mixer = null; }
+                        }
+                    }
 
                     using (NativeMethods.ScreenRegionCapturer cap = new NativeMethods.ScreenRegionCapturer(_captureRect))
-                    using (Mp4SinkWriterEncoder enc = new Mp4SinkWriterEncoder(_tempPath, _captureRect.Width, _captureRect.Height, fps, bitrate))
+                    using (Mp4SinkWriterEncoder enc = new Mp4SinkWriterEncoder(_tempPath, _captureRect.Width, _captureRect.Height, fps, bitrate, mixer != null))
                     {
                         Stopwatch sw = Stopwatch.StartNew();
-                        double nextFrameMs = 0;
+                        object pauseLock = new object();
                         double pausedAccumMs = 0;
                         double pauseStartMs = -1;
+                        int stopWorkers = 0;
+
+                        // ---- 双线程视频抓屏/编码流水线（3 槽循环队列，隐藏编码耗时，逼近 BitBlt 硬件上限） ----
+                        const int poolSize = 3;
+                        Queue<VideoPacket> freeQ = new Queue<VideoPacket>(poolSize);
+                        Queue<VideoPacket> workQ = new Queue<VideoPacket>(poolSize);
+                        for (int i = 0; i < poolSize; i++)
+                        {
+                            freeQ.Enqueue(new VideoPacket { Data = new byte[cap.ByteLength] });
+                        }
+                        object qLock = new object();
+                        AutoResetEvent workReady = new AutoResetEvent(false);
+                        string encErr = null;
+
+                        Thread encThread = new Thread((ThreadStart)delegate
+                        {
+                            try
+                            {
+                                while (true)
+                                {
+                                    VideoPacket pkt = null;
+                                    lock (qLock)
+                                    {
+                                        if (workQ.Count > 0) pkt = workQ.Dequeue();
+                                        else if (Thread.VolatileRead(ref stopWorkers) != 0) break;
+                                    }
+                                    if (pkt == null)
+                                    {
+                                        workReady.WaitOne(15);
+                                        continue;
+                                    }
+                                    enc.WriteFrameTopDown(pkt.Data, cap.Stride, pkt.TimestampHns, pkt.DurationHns);
+                                    _framesWritten++;
+                                    lock (qLock) { freeQ.Enqueue(pkt); }
+                                }
+                            }
+                            catch (Exception ex) { encErr = ex.Message; }
+                        });
+                        encThread.IsBackground = true;
+                        encThread.Priority = ThreadPriority.AboveNormal;
+                        encThread.SetApartmentState(ApartmentState.MTA);
+                        encThread.Name = "CoolSnapVideoEnc";
+                        encThread.Start();
+
+                        // ---- 独立音频采集混音写入线程（20ms = 960 帧 PCM16，按墙钟对齐自动补零防漂移） ----
+                        Thread audThread = null;
+                        if (mixer != null && enc.HasAudioTrack)
+                        {
+                            audThread = new Thread((ThreadStart)delegate
+                            {
+                                const int chunkFrames = 960; // 20ms @ 48kHz
+                                const long chunkDurHns = 200000L;
+                                byte[] pcm = new byte[chunkFrames * WasapiAudioSource.TargetChannels * 2];
+                                long audioFramesWritten = 0;
+                                while (Thread.VolatileRead(ref stopWorkers) == 0 && !_cancelRequested)
+                                {
+                                    if (_paused)
+                                    {
+                                        mixer.SetPaused(true);
+                                        Thread.Sleep(20);
+                                        continue;
+                                    }
+                                    mixer.SetPaused(false);
+                                    double recMs;
+                                    lock (pauseLock)
+                                    {
+                                        double now = sw.Elapsed.TotalMilliseconds;
+                                        double effPaused = (pauseStartMs >= 0) ? (pausedAccumMs + (now - pauseStartMs)) : pausedAccumMs;
+                                        recMs = now - effPaused;
+                                    }
+                                    long expectedFrames = (long)Math.Floor((recMs / 1000.0) * WasapiAudioSource.TargetSampleRate);
+                                    if (audioFramesWritten + chunkFrames > expectedFrames)
+                                    {
+                                        Thread.Sleep(5);
+                                        continue;
+                                    }
+                                    int nBytes = mixer.PullMixedPcm16(chunkFrames, pcm);
+                                    long tsHns = (long)Math.Round(audioFramesWritten * 10000000.0 / WasapiAudioSource.TargetSampleRate);
+                                    enc.WriteAudioPcm16(pcm, nBytes, tsHns, chunkDurHns);
+                                    audioFramesWritten += chunkFrames;
+                                }
+                            });
+                            audThread.IsBackground = true;
+                            audThread.Priority = ThreadPriority.AboveNormal;
+                            audThread.SetApartmentState(ApartmentState.MTA);
+                            audThread.Name = "CoolSnapAudioEnc";
+                            audThread.Start();
+                        }
+
+                        // ---- 抓屏主线程：精确节拍 + BitBlt 与编码并行 ----
+                        double nextFrameMs = 0;
                         long lastTsHns = -1;
 
-                        while (!_stopRequested && !_cancelRequested)
+                        while (!_stopRequested && !_cancelRequested && encErr == null)
                         {
                             double nowRawMs = sw.Elapsed.TotalMilliseconds;
                             if (_paused)
                             {
-                                if (pauseStartMs < 0) pauseStartMs = nowRawMs;
-                                Thread.Sleep(30);
+                                lock (pauseLock) { if (pauseStartMs < 0) pauseStartMs = nowRawMs; }
+                                Thread.Sleep(20);
                                 continue;
                             }
-                            if (pauseStartMs >= 0)
+                            lock (pauseLock)
                             {
-                                pausedAccumMs += (nowRawMs - pauseStartMs);
-                                pauseStartMs = -1;
-                                nextFrameMs = nowRawMs - pausedAccumMs;
+                                if (pauseStartMs >= 0)
+                                {
+                                    pausedAccumMs += (nowRawMs - pauseStartMs);
+                                    pauseStartMs = -1;
+                                    nextFrameMs = nowRawMs - pausedAccumMs;
+                                }
                             }
 
                             double recMs = nowRawMs - pausedAccumMs;
-                            if (recMs < nextFrameMs)
+                            double remain = nextFrameMs - recMs;
+                            if (remain > 0)
                             {
-                                int wait = (int)(nextFrameMs - recMs);
-                                if (wait > 1) Thread.Sleep(Math.Min(wait, 12));
+                                if (remain > 2.5) Thread.Sleep(1);
+                                else Thread.SpinWait(60);
                                 continue;
                             }
 
-                            // 零托管拷贝直传 Media Foundation + 绘制真实鼠标光标
-                            IntPtr rawPtr = cap.CaptureRawPtr(true);
-                            if (rawPtr != IntPtr.Zero)
+                            VideoPacket freePkt = null;
+                            lock (qLock) { if (freeQ.Count > 0) freePkt = freeQ.Dequeue(); }
+                            if (freePkt == null)
+                            {
+                                Thread.Sleep(1);
+                                continue;
+                            }
+
+                            if (cap.CaptureToBuffer(freePkt.Data, true))
                             {
                                 long tsHns = (long)Math.Round(recMs * 10000.0);
                                 if (lastTsHns >= 0 && tsHns <= lastTsHns) tsHns = lastTsHns + 10000L;
                                 long durHns = (lastTsHns >= 0) ? Math.Max(defaultDurHns / 2, tsHns - lastTsHns) : defaultDurHns;
-                                enc.WriteFrameFromPtr(rawPtr, cap.Stride, tsHns, durHns);
+                                freePkt.TimestampHns = tsHns;
+                                freePkt.DurationHns = durHns;
                                 lastTsHns = tsHns;
-                                _framesWritten++;
+                                lock (qLock) { workQ.Enqueue(freePkt); }
+                                workReady.Set();
+                            }
+                            else
+                            {
+                                lock (qLock) { freeQ.Enqueue(freePkt); }
                             }
 
                             nextFrameMs += frameIntervalMs;
@@ -2008,13 +2271,21 @@ namespace SnapShot
                                 nextFrameMs = afterMs;
                             }
                         }
+
+                        Thread.VolatileWrite(ref stopWorkers, 1);
+                        workReady.Set();
+                        encThread.Join(5000);
+                        if (audThread != null) audThread.Join(2000);
+                        workReady.Dispose();
+                        if (mixer != null) mixer.Dispose();
+                        if (encErr != null) _workerError = encErr;
                         if (!_cancelRequested) enc.FinalizeFile();
                     }
                 }
                 else
                 {
-                    int fps = (_quality == RecordQuality.SD) ? 10 : (_quality == RecordQuality.HD ? 15 : 20);
-                    int maxW = (_quality == RecordQuality.SD) ? 640 : (_quality == RecordQuality.HD ? 960 : _captureRect.Width);
+                    int fps = (_quality == RecordQuality.SD) ? 24 : (_quality == RecordQuality.HD ? 30 : 60);
+                    int maxW = (_quality == RecordQuality.SD) ? 640 : (_quality == RecordQuality.HD ? 860 : 1080);
                     int outW = _captureRect.Width;
                     int outH = _captureRect.Height;
                     if (outW > maxW)
@@ -2028,20 +2299,62 @@ namespace SnapShot
                     using (NativeMethods.ScreenRegionCapturer cap = new NativeMethods.ScreenRegionCapturer(_captureRect))
                     using (AnimatedGifEncoder gif = new AnimatedGifEncoder(_tempPath, outW, outH))
                     {
-                        byte[] buf = new byte[cap.ByteLength];
+                        // GIF 双线程抓屏/编码流水线（4 槽缓冲队列，杜绝量化与 LZW 阻塞抓屏掉帧！）
+                        const int poolSize = 4;
+                        Queue<VideoPacket> freeQ = new Queue<VideoPacket>(poolSize);
+                        Queue<VideoPacket> workQ = new Queue<VideoPacket>(poolSize);
+                        for (int i = 0; i < poolSize; i++)
+                        {
+                            freeQ.Enqueue(new VideoPacket { Data = new byte[cap.ByteLength] });
+                        }
+                        object qLock = new object();
+                        AutoResetEvent workReady = new AutoResetEvent(false);
+                        int stopWorkers = 0;
+                        string encErr = null;
+
+                        Thread encThread = new Thread((ThreadStart)delegate
+                        {
+                            try
+                            {
+                                while (true)
+                                {
+                                    VideoPacket pkt = null;
+                                    lock (qLock)
+                                    {
+                                        if (workQ.Count > 0) pkt = workQ.Dequeue();
+                                        else if (Thread.VolatileRead(ref stopWorkers) != 0) break;
+                                    }
+                                    if (pkt == null)
+                                    {
+                                        workReady.WaitOne(15);
+                                        continue;
+                                    }
+                                    int delayCs = (int)pkt.DurationHns;
+                                    gif.AddFrame(pkt.Data, _captureRect.Width, _captureRect.Height, cap.Stride, delayCs);
+                                    _framesWritten++;
+                                    lock (qLock) { freeQ.Enqueue(pkt); }
+                                }
+                            }
+                            catch (Exception ex) { encErr = ex.Message; }
+                        });
+                        encThread.IsBackground = true;
+                        encThread.Priority = ThreadPriority.AboveNormal;
+                        encThread.Name = "CoolSnapGifEnc";
+                        encThread.Start();
+
                         Stopwatch sw = Stopwatch.StartNew();
                         double nextFrameMs = 0;
                         double pausedAccumMs = 0;
                         double pauseStartMs = -1;
                         double lastRecMs = -1;
 
-                        while (!_stopRequested && !_cancelRequested)
+                        while (!_stopRequested && !_cancelRequested && encErr == null)
                         {
                             double nowRawMs = sw.Elapsed.TotalMilliseconds;
                             if (_paused)
                             {
                                 if (pauseStartMs < 0) pauseStartMs = nowRawMs;
-                                Thread.Sleep(30);
+                                Thread.Sleep(25);
                                 continue;
                             }
                             if (pauseStartMs >= 0)
@@ -2052,21 +2365,35 @@ namespace SnapShot
                             }
 
                             double recMs = nowRawMs - pausedAccumMs;
-                            if (recMs < nextFrameMs)
+                            double remain = nextFrameMs - recMs;
+                            if (remain > 0)
                             {
-                                int wait = (int)(nextFrameMs - recMs);
-                                if (wait > 1) Thread.Sleep(Math.Min(wait, 15));
+                                if (remain > 2.5) Thread.Sleep(1);
+                                else Thread.SpinWait(60);
                                 continue;
                             }
 
-                            if (cap.CaptureToBuffer(buf, true))
+                            VideoPacket freePkt = null;
+                            lock (qLock) { if (freeQ.Count > 0) freePkt = freeQ.Dequeue(); }
+                            if (freePkt == null)
+                            {
+                                Thread.Sleep(1);
+                                continue;
+                            }
+
+                            if (cap.CaptureToBuffer(freePkt.Data, true))
                             {
                                 int delayCs = (lastRecMs >= 0)
                                     ? Math.Max(2, Math.Min(100, (int)Math.Round((recMs - lastRecMs) / 10.0)))
                                     : defaultDelayCs;
-                                gif.AddFrame(buf, _captureRect.Width, _captureRect.Height, cap.Stride, delayCs);
+                                freePkt.DurationHns = delayCs;
                                 lastRecMs = recMs;
-                                _framesWritten++;
+                                lock (qLock) { workQ.Enqueue(freePkt); }
+                                workReady.Set();
+                            }
+                            else
+                            {
+                                lock (qLock) { freeQ.Enqueue(freePkt); }
                             }
 
                             nextFrameMs += frameIntervalMs;
@@ -2076,6 +2403,12 @@ namespace SnapShot
                                 nextFrameMs = afterMs;
                             }
                         }
+
+                        Thread.VolatileWrite(ref stopWorkers, 1);
+                        workReady.Set();
+                        encThread.Join(5000);
+                        workReady.Dispose();
+                        if (encErr != null) _workerError = encErr;
                         if (!_cancelRequested) gif.FinalizeFile();
                     }
                 }

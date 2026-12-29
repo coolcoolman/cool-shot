@@ -325,10 +325,11 @@ namespace SnapShot
             List<Rectangle> winRects = NativeMethods.GetVisibleWindowRects(virtualBounds, excludes);
 
             _activeOverlay = new CaptureOverlayForm(virtualBounds, winRects);
-            _activeOverlay.SetInitialHideCurrentWindow(_config.HideCurrentWindow);
-            _activeOverlay.OnHideCurrentWindowChanged = delegate(bool hide)
+            _activeOverlay.SetInitialRecordAudio(_config.RecordSystemAudio, _config.RecordMicAudio);
+            _activeOverlay.OnRecordAudioChanged = delegate(bool sys, bool mic)
             {
-                _config.HideCurrentWindow = hide;
+                _config.RecordSystemAudio = sys;
+                _config.RecordMicAudio = mic;
                 ConfigManager.Save(_config);
             };
             _activeOverlay.OnPinRequested = delegate(Bitmap pinBmp, Point screenLoc)
@@ -369,6 +370,7 @@ namespace SnapShot
                 _activeRecordSession = null;
             }
             ScreenRecordSession session = new ScreenRecordSession(screenRect, fmt, qual);
+            session.SetAudioOptions(_config.RecordSystemAudio, _config.RecordMicAudio);
             session.OnCompleted = delegate(string savedPath, RecordFormat rFmt)
             {
                 string ext = (rFmt == RecordFormat.Mp4) ? "MP4" : "GIF";

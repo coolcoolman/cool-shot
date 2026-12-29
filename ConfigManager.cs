@@ -11,7 +11,8 @@ namespace SnapShot
         public Keys Key;
         public bool AutoStart;
         public string Language;
-        public bool HideCurrentWindow;
+        public bool RecordSystemAudio;
+        public bool RecordMicAudio;
 
         public AppConfig()
         {
@@ -19,7 +20,8 @@ namespace SnapShot
             Key = Keys.A;
             AutoStart = false;
             Language = "zh";
-            HideCurrentWindow = false;
+            RecordSystemAudio = true;
+            RecordMicAudio = false;
         }
 
         public string GetHotkeyDisplayText()
@@ -82,9 +84,13 @@ namespace SnapShot
                         {
                             cfg.Language = (v.ToLowerInvariant().StartsWith("en")) ? "en" : "zh";
                         }
-                        else if (k == "HideCurrentWindow")
+                        else if (k == "RecordSystemAudio")
                         {
-                            cfg.HideCurrentWindow = (v == "1" || v.ToLowerInvariant() == "true");
+                            cfg.RecordSystemAudio = (v == "1" || v.ToLowerInvariant() == "true");
+                        }
+                        else if (k == "RecordMicAudio")
+                        {
+                            cfg.RecordMicAudio = (v == "1" || v.ToLowerInvariant() == "true");
                         }
                     }
                 }
@@ -104,7 +110,8 @@ namespace SnapShot
                 string content = "Modifiers=" + cfg.Modifiers.ToString() +
                                  "\r\nKey=" + ((int)cfg.Key).ToString() +
                                  "\r\nLanguage=" + (string.IsNullOrEmpty(cfg.Language) ? "zh" : cfg.Language) +
-                                 "\r\nHideCurrentWindow=" + (cfg.HideCurrentWindow ? "1" : "0") +
+                                 "\r\nRecordSystemAudio=" + (cfg.RecordSystemAudio ? "1" : "0") +
+                                 "\r\nRecordMicAudio=" + (cfg.RecordMicAudio ? "1" : "0") +
                                  "\r\n";
                 File.WriteAllText(path, content);
             }

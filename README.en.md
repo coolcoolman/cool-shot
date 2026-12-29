@@ -17,7 +17,7 @@
 
 ## Overview
 
-**Cool Snapshot** is a standalone native Windows desktop screenshot & screen-recording utility (~`380 KB` single `.exe`) built from scratch with a dark minimalist UI and a high-speed GDI `DIBSection` rendering pipeline. It compiles directly with the built-in `.NET Framework 4.x` `csc.exe` compiler—no NuGet packages or external runtimes required.
+**Cool Snapshot** is a standalone native Windows desktop screenshot & screen-recording utility (~`410 KB` single `.exe`) built from scratch with a dark minimalist UI and a high-speed GDI `DIBSection` rendering pipeline. It compiles directly with the built-in `.NET Framework 4.x` `csc.exe` compiler—no NuGet packages or external runtimes required.
 
 > Focused on ultra-responsive core screenshot workflows (**no OCR**). All source code and vector toolbar icons are original implementations with no proprietary third-party binaries.
 
@@ -46,9 +46,9 @@
   - `WDA_EXCLUDEFROMCAPTURE` + outward border offset prevent blue borders from leaking into captured frames.
   - Dense per-row `SAD` refinement eliminates `±1px` odd/even parity drift (verified `120/120` frames, `21,954 px`, `diff = 0`).
 - **Screen Recording (MP4 / GIF, Zero Dependencies)**
-  - Top mode bar switches between **Shot / Record / Long / Hide window** and automatically hides once a region is selected; exports **MP4** and **GIF** with **SD / HD / Ultra** quality presets.
-  - Floating recording controls support timer, **Pause/Resume**, **Cancel**, **Stop**, and live mouse cursor capture.
-  - Built-in preview window after recording supports playback/pause, seek, **Copy**, and **Download**. *(Video-only in this zero-dependency build.)*
+  - Top mode bar switches between **Shot / Record / Long** and automatically hides once a region is selected; exports **MP4** and **GIF** with **`24 / 30 / 60 fps`** presets.
+  - **Audio recording (MP4)**: independently toggle **System Audio** and **Microphone** (real-time mixing into AAC audio), with Pause/Resume, Cancel, Stop, and live cursor capture.
+  - Built-in preview window supports synchronized audio/video playback, seek, **Copy**, and **Download**.
 - **Always-on-Top Pin Windows**
   - Pin screenshots on screen (`Ctrl+T` / `Ctrl+P`) with drag, wheel zoom (clamped to `4096px`), `Ctrl+Wheel` opacity, context menu copy/save, double-click or `Esc` close.
 - **System Tray & Global Hotkey**
@@ -59,7 +59,7 @@
 ## Download & Quick Start
 
 ### Prebuilt Binary (Recommended)
-Download `CoolSnapshot.exe` (~`380 KB`, portable single executable, no installer needed) from [GitHub Releases](https://github.com/coolcoolman/cool-snapshot/releases/latest).
+Download `CoolSnapshot.exe` (~`410 KB`, portable single executable, no installer needed) from [GitHub Releases](https://github.com/coolcoolman/cool-snapshot/releases/latest).
 
 ### Requirements
 - Windows 10 / 11
@@ -73,7 +73,7 @@ cd cool-snapshot
 build.bat
 ```
 
-This produces `截图工具.exe` (~`380 KB`). Double-click it to launch into the system tray.
+This produces `截图工具.exe` (~`410 KB`). Double-click it to launch into the system tray.
 
 ## Documentation
 

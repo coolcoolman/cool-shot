@@ -32,8 +32,10 @@ namespace SnapShot
         private readonly int _frameHeight;
         private int _fixedTop = 0;
         private int _fixedBottom = 0;
-        private bool _fixedDetected = false;
+        private int _fixedDetectTries = 0;
         private readonly List<byte[]> _fixedFooterRgb = new List<byte[]>();
+        private int _actStartX = 0;
+        private int _actEndX = 0;
 
         // 增量缩略图缓冲（仅 O(dy) 追加缩放，永远丝滑）
         private readonly int _thumbW;
@@ -70,6 +72,8 @@ namespace SnapShot
             _maxHeight = 60000;
             _scrollbarIgnore = Math.Min(_width / 8, (int)Math.Round(24 * dpiScale));
             _sampleStep = Math.Max(2, _width / 220);
+            _actStartX = ComputeStartX();
+            _actEndX = Math.Max(_actStartX + 16, _width - _scrollbarIgnore);
 
             _thumbW = Math.Max(32, thumbWidth);
             _thumbStride = ((_thumbW * 3 + 3) / 4) * 4;
@@ -213,65 +217,92 @@ namespace SnapShot
             int sampleEndX = Math.Max(16, _width - _scrollbarIgnore);
 
             // 检查两帧是否几乎完全相同（静止/到达底部）
-            double fullDiff = ComputeAverageDiff(_lastFrameBytes, curr, 0, 0, _frameHeight, sampleEndX, 6);
-            if (fullDiff < 1.2)
+            // 同时检查 maxRowDiff，避免稀疏大留白文档因纯白占比 >90% 拉低均值被误判静止！
+            double maxRowDiff;
+            double fullDiff = ComputeAverageAndMaxDiff(_lastFrameBytes, curr, 0, 0, _frameHeight, _actStartX, sampleEndX, 4, out maxRowDiff);
+            if (fullDiff < 0.45 && maxRowDiff < 2.5)
             {
                 return 0;
             }
             frameChanged = true;
 
-            // 首次滚动时检测上下固定页头/页脚（仅把“有纹理且静止不变”的条带视为固定栏，绝不误切纯色留白！）
-            if (!_fixedDetected)
+            // 动态探测水平活跃内容区（自动免疫左侧固定侧边栏、右侧广告栏/滚动条与两侧大纯白留白）
+            int actL, actR;
+            DetectActiveHorizontalRange(_lastFrameBytes, curr, _fixedTop, _frameHeight - _fixedBottom, sampleEndX, out actL, out actR);
+            _actStartX = actL;
+            _actEndX = actR;
+
+            // 温和检测固定页头/页脚（仅把“有纹理且静止不变”的边缘条带视为固定栏）
+            // 底栏仅在首次有效滚动时剥离，防止误裁已拼正文；页头允许前 3 次尝试识别 sticky 吸顶栏
+            if (_fixedDetectTries < 3)
             {
+                int maxTop = Math.Min(_frameHeight / 4, 220);
                 int top = 0;
-                int maxTop = Math.Min(_frameHeight / 5, 160);
+                int texturedTopRows = 0;
                 int lastTexturedTop = -1;
-                while (top < maxTop && ComputeRowDiff(_lastFrameBytes, top, curr, top, sampleEndX) < 2.5)
+                while (top < maxTop && ComputeRowDiff(_lastFrameBytes, top, curr, top, _actStartX, _actEndX) < 2.2)
                 {
-                    if (ComputeRowVariance(curr, top, sampleEndX) > 12.0) lastTexturedTop = top;
+                    if (ComputeRowVariance(curr, top, _actStartX, _actEndX) > 10.0)
+                    {
+                        texturedTopRows++;
+                        lastTexturedTop = top;
+                    }
                     top++;
                 }
-                int bot = 0;
-                int maxBot = Math.Min(_frameHeight / 5, 160);
-                int lastTexturedBot = -1;
-                while (bot < maxBot && ComputeRowDiff(_lastFrameBytes, _frameHeight - 1 - bot, curr, _frameHeight - 1 - bot, sampleEndX) < 2.5)
+                int detTop = (texturedTopRows >= 2 && lastTexturedTop >= 4) ? Math.Min(top, maxTop) : 0;
+                if (FrameCount == 1)
                 {
-                    if (ComputeRowVariance(curr, _frameHeight - 1 - bot, sampleEndX) > 12.0) lastTexturedBot = bot;
-                    bot++;
-                }
+                    _fixedTop = detTop;
 
-                // 只有确实检测到静止有纹理的页头/页脚且高度合理时才剥离
-                _fixedTop = (lastTexturedTop >= 4) ? Math.Min(top, maxTop) : 0;
-                _fixedBottom = (lastTexturedBot >= 4) ? Math.Min(bot, maxBot) : 0;
-                _fixedDetected = true;
-
-                if (_fixedBottom > 0)
-                {
-                    RemoveTailRows(_fixedBottom);
-                    _fixedFooterRgb.Clear();
-                    for (int y = _frameHeight - _fixedBottom; y < _frameHeight; y++)
+                    int maxBot = Math.Min(_frameHeight / 4, 220);
+                    int bot = 0;
+                    int texturedBotRows = 0;
+                    int lastTexturedBot = -1;
+                    while (bot < maxBot && ComputeRowDiff(_lastFrameBytes, _frameHeight - 1 - bot, curr, _frameHeight - 1 - bot, _actStartX, _actEndX) < 2.2)
                     {
-                        _fixedFooterRgb.Add(ConvertRowBgrxToRgb24(_lastFrameBytes, y));
+                        if (ComputeRowVariance(curr, _frameHeight - 1 - bot, _actStartX, _actEndX) > 10.0)
+                        {
+                            texturedBotRows++;
+                            lastTexturedBot = bot;
+                        }
+                        bot++;
                     }
+                    int detBot = (texturedBotRows >= 2 && lastTexturedBot >= 4) ? Math.Min(bot, maxBot) : 0;
+                    if (detBot > 0 && _fixedBottom == 0)
+                    {
+                        _fixedBottom = detBot;
+                        RemoveTailRows(_fixedBottom);
+                        _fixedFooterRgb.Clear();
+                        for (int y = _frameHeight - _fixedBottom; y < _frameHeight; y++)
+                        {
+                            _fixedFooterRgb.Add(ConvertRowBgrxToRgb24(_lastFrameBytes, y));
+                        }
+                    }
+                }
+                else if (_fixedTop == 0 && detTop > 0)
+                {
+                    _fixedTop = detTop;
                 }
             }
 
             int contentTop = _fixedTop;
             int contentBot = _frameHeight - _fixedBottom;
             int contentH = contentBot - contentTop;
-            if (contentH < 60)
+            if (contentH < 48)
             {
                 contentTop = 0;
                 contentBot = _frameHeight;
                 contentH = _frameHeight;
             }
 
-            int dy = FindScrollOffset(_lastFrameBytes, curr, contentTop, contentBot, sampleEndX);
+            int dy = FindScrollOffset(_lastFrameBytes, curr, contentTop, contentBot, _actStartX, _actEndX);
             if (dy <= 2)
             {
+                // 未匹配到可靠位移（例如平滑滚动模糊帧或轻微回弹）：不替换 _lastFrameBytes，等待下一帧稳定
                 return 0;
             }
 
+            _fixedDetectTries++;
             int addStart = contentBot - dy;
             if (addStart < contentTop) addStart = contentTop;
             int addCount = contentBot - addStart;
@@ -296,103 +327,316 @@ namespace SnapShot
             return 0;
         }
 
-        private int FindScrollOffset(byte[] prev, byte[] curr, int top, int bot, int endX)
+        private void DetectActiveHorizontalRange(byte[] prev, byte[] curr, int top, int bot, int sampleEndX, out int actStartX, out int actEndX)
+        {
+            int defL = ComputeStartX();
+            int defR = sampleEndX;
+            int span = defR - defL;
+            if (span < 120 || bot - top < 40)
+            {
+                actStartX = defL;
+                actEndX = defR;
+                return;
+            }
+
+            const int cols = 24;
+            double colW = span / (double)cols;
+            double[] colDiff = new double[cols];
+            double maxDiff = 0;
+            int yStep = Math.Max(4, (bot - top) / 36);
+
+            for (int c = 0; c < cols; c++)
+            {
+                int cx0 = defL + (int)(c * colW);
+                int cx1 = Math.Min(defR, defL + (int)((c + 1) * colW));
+                int xStep = Math.Max(2, (cx1 - cx0) / 4);
+                long sum = 0;
+                int cnt = 0;
+                for (int y = top; y < bot; y += yStep)
+                {
+                    int row = y * _srcStride;
+                    for (int x = cx0; x < cx1; x += xStep)
+                    {
+                        int i = row + x * 4;
+                        sum += Math.Abs(prev[i] - curr[i]) + Math.Abs(prev[i + 1] - curr[i + 1]) + Math.Abs(prev[i + 2] - curr[i + 2]);
+                        cnt += 3;
+                    }
+                }
+                double d = cnt > 0 ? (double)sum / cnt : 0;
+                colDiff[c] = d;
+                if (d > maxDiff) maxDiff = d;
+            }
+
+            if (maxDiff < 2.0)
+            {
+                actStartX = defL;
+                actEndX = defR;
+                return;
+            }
+
+            double thr = Math.Max(1.8, maxDiff * 0.14);
+            int first = -1, last = -1;
+            for (int c = 0; c < cols; c++)
+            {
+                if (colDiff[c] >= thr)
+                {
+                    if (first < 0) first = c;
+                    last = c;
+                }
+            }
+            if (first < 0 || (last - first + 1) < 4)
+            {
+                actStartX = defL;
+                actEndX = defR;
+                return;
+            }
+
+            actStartX = defL + (int)(first * colW);
+            actEndX = Math.Min(defR, defL + (int)((last + 1) * colW));
+            if (actEndX - actStartX < span / 4)
+            {
+                actStartX = defL;
+                actEndX = defR;
+            }
+        }
+
+        private int FindScrollOffset(byte[] prev, byte[] curr, int top, int bot, int startX, int endX)
         {
             int contentH = bot - top;
             int stripH = Math.Max(8, Math.Min(14, contentH / 20));
-            int maxShift = (int)(contentH * 0.90);
+            int maxShift = Math.Min(contentH - 20, (int)(contentH * 0.92));
             int minShift = 4;
+            if (maxShift <= minShift) return 0;
 
-            // 从旧帧内容区偏下位置（0.50~0.96）挑选最多 3 条高信息量水平条带
-            List<int> candidates = new List<int>();
-            int scanStart = top + (int)(contentH * 0.50);
+            // 从旧帧内容区挑选最多 4 条“高纹理且确实在运动（跳过静止悬浮按钮/水印）”的水平特征带
+            int scanStart = top + (int)(contentH * 0.25);
             int scanEnd = bot - stripH - 4;
             if (scanEnd <= scanStart) return 0;
 
-            int step = Math.Max(4, (scanEnd - scanStart) / 28);
+            int step = Math.Max(4, (scanEnd - scanStart) / 48);
             List<KeyValuePair<double, int>> scored = new List<KeyValuePair<double, int>>();
             for (int y = scanEnd; y >= scanStart; y -= step)
             {
-                double var = ComputeRowVariance(prev, y + stripH / 2, endX);
-                double weight = 1.0 + 0.38 * ((y - scanStart) / (double)Math.Max(1, scanEnd - scanStart));
-                if (var > 10.0) scored.Add(new KeyValuePair<double, int>(var * weight, y));
+                double rowChange = ComputeAverageDiff(prev, curr, y, y, stripH, startX, endX, 2);
+                // 跳过几乎没动的区域（如悬浮客服按钮/水印/背景纯色）
+                if (rowChange < 1.5) continue;
+
+                // 取 stripH 内最大行方差（避免单行采样刚好落在稀疏留白文字缝隙里！）
+                double maxVar = 0;
+                for (int sy = 0; sy < stripH; sy += 3)
+                {
+                    double v = ComputeRowVariance(prev, y + sy, startX, endX);
+                    if (v > maxVar) maxVar = v;
+                }
+                if (maxVar <= 6.0) continue;
+
+                // 略微偏重中下部条带，确保能覆盖超大单次滚动幅度
+                double posWeight = 1.0 + 0.45 * ((y - scanStart) / (double)Math.Max(1, scanEnd - scanStart));
+                scored.Add(new KeyValuePair<double, int>(maxVar * posWeight, y));
             }
             scored.Sort(delegate(KeyValuePair<double, int> a, KeyValuePair<double, int> b)
             {
                 return b.Key.CompareTo(a.Key);
             });
 
-            for (int i = 0; i < scored.Count && candidates.Count < 3; i++)
+            List<int> candidates = new List<int>();
+            int minBandGap = Math.Max(24, stripH * 2);
+            for (int i = 0; i < scored.Count && candidates.Count < 4; i++)
             {
                 int cy = scored[i].Value;
                 bool far = true;
                 for (int j = 0; j < candidates.Count; j++)
                 {
-                    if (Math.Abs(candidates[j] - cy) < stripH * 2) { far = false; break; }
+                    if (Math.Abs(candidates[j] - cy) < minBandGap) { far = false; break; }
                 }
                 if (far) candidates.Add(cy);
             }
             if (candidates.Count == 0)
             {
-                candidates.Add(top + (int)(contentH * 0.65));
-                candidates.Add(top + (int)(contentH * 0.80));
+                // 退回默认偏下条带
+                candidates.Add(top + (int)(contentH * 0.55));
+                candidates.Add(top + (int)(contentH * 0.78));
             }
 
-            // 第一阶段：用主特征带粗搜（步长 2px）
-            int primaryY = candidates[0];
-            int bestDy = 0;
-            double bestErr = double.MaxValue;
-
-            for (int dy = minShift; dy <= maxShift; dy += 2)
+            // 第一阶段：用主特征带粗搜（步长 2px），保留最多 12 个局部极小值候选位移
+            // 若主特征带未匹配成功（例如用户单次滚掉 80%+ 视口，主带已滚出屏幕上方），自动再试最底部的有纹理条带！
+            List<int> primaryList = new List<int>();
+            primaryList.Add(candidates[0]);
+            int bottomAnchor = -1;
+            int botProbeStart = bot - stripH - 4;
+            int botProbeLimit = Math.Max(top, bot - (int)(contentH * 0.25));
+            for (int y = botProbeStart; y >= botProbeLimit; y -= 2)
             {
-                int currY = primaryY - dy;
-                if (currY < top) break;
-                double err = ComputeStripDiff(prev, primaryY, curr, currY, stripH, endX);
-                if (err < bestErr)
+                if (ComputeAverageDiff(prev, curr, y, y, stripH, startX, endX, 2) >= 1.5)
                 {
-                    bestErr = err;
-                    bestDy = dy;
+                    double mv = 0;
+                    for (int sy = 0; sy < stripH; sy += 3)
+                    {
+                        double v = ComputeRowVariance(prev, y + sy, startX, endX);
+                        if (v > mv) mv = v;
+                    }
+                    if (mv > 6.0)
+                    {
+                        bottomAnchor = y;
+                        break;
+                    }
                 }
             }
-            if (bestErr > 28.0) return 0;
-
-            // 第二阶段：±4 像素精搜 + 多特征带交叉验证
-            int refinedDy = bestDy;
-            double refinedErr = double.MaxValue;
-            int searchLo = Math.Max(minShift, bestDy - 4);
-            int searchHi = Math.Min(maxShift, bestDy + 4);
-            for (int dy = searchLo; dy <= searchHi; dy++)
+            if (bottomAnchor >= 0 && Math.Abs(bottomAnchor - primaryList[0]) >= stripH)
             {
-                double sumErr = 0;
-                int used = 0;
-                for (int k = 0; k < candidates.Count; k++)
+                primaryList.Add(bottomAnchor);
+            }
+            for (int i = 1; i < candidates.Count && primaryList.Count < 3; i++)
+            {
+                bool far = true;
+                for (int j = 0; j < primaryList.Count; j++)
                 {
-                    int py = candidates[k];
-                    int cy = py - dy;
-                    if (cy < top) continue;
-                    // 精搜阶段必须逐行采样 (step=1)，彻底消除 i+=2 的奇偶行盲区（杜绝 ±1px 错位拼接！）
-                    sumErr += ComputeStripDiff(prev, py, curr, cy, stripH, endX, 1);
-                    used++;
+                    if (Math.Abs(primaryList[j] - candidates[i]) < stripH) { far = false; break; }
                 }
-                if (used == 0) continue;
-                double avg = sumErr / used;
-                if (avg < refinedErr)
+                if (far) primaryList.Add(candidates[i]);
+            }
+
+            // 收集所有备用条带（含底部锚点）供第二阶段精搜交叉验证
+            List<int> verifyBands = new List<int>(candidates);
+            if (bottomAnchor >= 0 && !verifyBands.Contains(bottomAnchor)) verifyBands.Add(bottomAnchor);
+
+            int bestFinalDy = 0;
+            double bestFinalScore = double.MaxValue;
+
+            for (int pIdx = 0; pIdx < primaryList.Count; pIdx++)
+            {
+                int primaryY = primaryList[pIdx];
+                int coarseMax = Math.Min(maxShift, primaryY - top);
+                if (coarseMax < minShift) continue;
+
+                int numSteps = ((coarseMax - minShift) / 2) + 1;
+                double[] coarseErr = new double[numSteps];
+                int[] coarseDy = new int[numSteps];
+                for (int idx = 0; idx < numSteps; idx++)
                 {
-                    refinedErr = avg;
-                    refinedDy = dy;
+                    int dy = minShift + idx * 2;
+                    coarseDy[idx] = dy;
+                    coarseErr[idx] = ComputeStripDiff(prev, primaryY, curr, primaryY - dy, stripH, startX, endX, 2);
+                }
+
+                List<KeyValuePair<double, int>> peaks = new List<KeyValuePair<double, int>>();
+                for (int idx = 0; idx < numSteps; idx++)
+                {
+                    double e = coarseErr[idx];
+                    if (e > 34.0) continue;
+                    bool isLocalMin = (idx == 0 || e <= coarseErr[idx - 1]) &&
+                                      (idx == numSteps - 1 || e <= coarseErr[idx + 1]);
+                    if (isLocalMin)
+                    {
+                        peaks.Add(new KeyValuePair<double, int>(e, coarseDy[idx]));
+                    }
+                }
+                peaks.Sort(delegate(KeyValuePair<double, int> a, KeyValuePair<double, int> b)
+                {
+                    return a.Key.CompareTo(b.Key);
+                });
+
+                List<int> dyCandidates = new List<int>();
+                for (int i = 0; i < peaks.Count && dyCandidates.Count < 12; i++)
+                {
+                    int d = peaks[i].Value;
+                    bool distinct = true;
+                    for (int j = 0; j < dyCandidates.Count; j++)
+                    {
+                        if (Math.Abs(dyCandidates[j] - d) < 6) { distinct = false; break; }
+                    }
+                    if (distinct) dyCandidates.Add(d);
+                }
+
+                // 第二阶段：逐像素精搜 + 多特征带交叉验证 + 重叠区鲁棒分位数校验（抗动态头像/光标/水印！）
+                for (int c = 0; c < dyCandidates.Count; c++)
+                {
+                    int baseDy = dyCandidates[c];
+                    int lo = Math.Max(minShift, baseDy - 4);
+                    int hi = Math.Min(maxShift, baseDy + 4);
+                    int localDy = baseDy;
+                    double localErr = double.MaxValue;
+
+                    for (int dy = lo; dy <= hi; dy++)
+                    {
+                        double sumErr = 0;
+                        int used = 0;
+                        for (int k = 0; k < verifyBands.Count; k++)
+                        {
+                            int py = verifyBands[k];
+                            int cy = py - dy;
+                            if (cy < top) continue;
+                            // 精搜阶段必须逐行采样 (yStep=1)，消除奇偶盲区
+                            sumErr += ComputeStripDiff(prev, py, curr, cy, stripH, startX, endX, 1);
+                            used++;
+                        }
+                        if (used == 0) continue;
+                        double avg = sumErr / used;
+                        if (avg < localErr)
+                        {
+                            localErr = avg;
+                            localDy = dy;
+                        }
+                    }
+
+                    if (localErr > 28.0) continue;
+
+                    // 用有纹理行鲁棒分位数验证整个重叠区（既不让纯白/纯黑行蒙混过关，又容忍少量动图头像/闪烁光标！）
+                    int overlapH = contentH - localDy;
+                    double medianErr = localErr;
+                    double p75Err = localErr;
+                    double matchRatio = 1.0;
+                    double texAvgErr = localErr;
+                    if (overlapH >= 20)
+                    {
+                        ComputeOverlapStats(prev, top + localDy, curr, top, overlapH, startX, endX, out medianErr, out p75Err, out matchRatio, out texAvgErr);
+                        bool strictSmallOverlap = (overlapH < 120);
+                        if (medianErr > (strictSmallOverlap ? 4.0 : 8.0) ||
+                            p75Err > (strictSmallOverlap ? 9.0 : 18.0) ||
+                            texAvgErr > (strictSmallOverlap ? 6.0 : 14.0) ||
+                            matchRatio < (strictSmallOverlap ? 0.85 : 0.72))
+                        {
+                            continue;
+                        }
+                    }
+
+                    double score = texAvgErr * 0.55 + medianErr * 0.30 + p75Err * 0.15;
+                    if (score < bestFinalScore - 0.35 ||
+                        (Math.Abs(score - bestFinalScore) <= 0.35 && localDy > 0 && (bestFinalDy == 0 || localDy < bestFinalDy)))
+                    {
+                        bestFinalScore = score;
+                        bestFinalDy = localDy;
+                    }
+                }
+
+                // 如果主特征带已经找到极高质量匹配，无需再跑备用锚点，极致性能！
+                if (bestFinalDy > 0 && bestFinalScore < 2.2)
+                {
+                    break;
                 }
             }
 
-            if (refinedErr > 22.0) return 0;
-
-            // 重叠区全局验证（放宽轻微动画/光标容差）
-            int overlapH = contentH - refinedDy;
-            if (overlapH >= 24)
+            // 免疫误往回滚：如果用户轻微向上滚回（如回弹 -20~-180px），且未找到近乎完美的向下匹配，直接忽略！
+            if (bestFinalDy > 0 && bestFinalScore > 1.0)
             {
-                double verifyErr = ComputeOverlapDiff(prev, top + refinedDy, curr, top, overlapH, endX);
-                if (verifyErr > 28.0) return 0;
+                int revProbeY = top + Math.Min(contentH / 3, 120);
+                int revMax = Math.Min(contentH - revProbeY - stripH - 4, maxShift);
+                for (int rdy = minShift; rdy <= revMax; rdy += 2)
+                {
+                    double e = ComputeStripDiff(prev, revProbeY, curr, revProbeY + rdy, stripH, startX, endX, 2);
+                    if (e < 2.5)
+                    {
+                        double rMed, rP75, rRatio, rTex;
+                        ComputeOverlapStats(prev, top, curr, top + rdy, contentH - rdy, startX, endX, out rMed, out rP75, out rRatio, out rTex);
+                        if (rTex < 3.0 && rRatio >= 0.85 && rTex < bestFinalScore * 0.5)
+                        {
+                            return 0;
+                        }
+                    }
+                }
             }
-            return refinedDy;
+
+            return bestFinalDy;
         }
 
         private int ComputeStartX()
@@ -400,12 +644,11 @@ namespace SnapShot
             return Math.Min(_width / 12, (int)Math.Round(6 * _sampleStep / 2.0));
         }
 
-        private double ComputeRowVariance(byte[] buf, int y, int endX)
+        private double ComputeRowVariance(byte[] buf, int y, int startX, int endX)
         {
             int row = y * _srcStride;
             double sum = 0;
             int cnt = 0;
-            int startX = ComputeStartX();
             for (int x = startX; x < endX; x += _sampleStep)
             {
                 int idx = row + x * 4;
@@ -425,13 +668,12 @@ namespace SnapShot
             return var / cnt;
         }
 
-        private double ComputeRowDiff(byte[] a, int ya, byte[] b, int yb, int endX)
+        private double ComputeRowDiff(byte[] a, int ya, byte[] b, int yb, int startX, int endX)
         {
             int ra = ya * _srcStride;
             int rb = yb * _srcStride;
             long diff = 0;
             int cnt = 0;
-            int startX = ComputeStartX();
             int step4 = _sampleStep * 4;
             int ia = ra + startX * 4;
             int ib = rb + startX * 4;
@@ -449,46 +691,93 @@ namespace SnapShot
             return cnt > 0 ? (double)diff / cnt : 0;
         }
 
-        private double ComputeStripDiff(byte[] prev, int py, byte[] curr, int cy, int h, int endX)
-        {
-            return ComputeStripDiff(prev, py, curr, cy, h, endX, 2);
-        }
-
-        private double ComputeStripDiff(byte[] prev, int py, byte[] curr, int cy, int h, int endX, int yStep)
+        private double ComputeStripDiff(byte[] prev, int py, byte[] curr, int cy, int h, int startX, int endX, int yStep)
         {
             double sum = 0;
             int rows = 0;
             for (int i = 0; i < h; i += yStep)
             {
-                sum += ComputeRowDiff(prev, py + i, curr, cy + i, endX);
+                sum += ComputeRowDiff(prev, py + i, curr, cy + i, startX, endX);
                 rows++;
             }
             return rows > 0 ? sum / rows : 255.0;
         }
 
-        private double ComputeAverageDiff(byte[] a, byte[] b, int ya, int yb, int h, int endX, int yStep)
+        private double ComputeAverageDiff(byte[] a, byte[] b, int ya, int yb, int h, int startX, int endX, int yStep)
+        {
+            double dummy;
+            return ComputeAverageAndMaxDiff(a, b, ya, yb, h, startX, endX, yStep, out dummy);
+        }
+
+        private double ComputeAverageAndMaxDiff(byte[] a, byte[] b, int ya, int yb, int h, int startX, int endX, int yStep, out double maxRowDiff)
         {
             double sum = 0;
+            maxRowDiff = 0;
             int rows = 0;
             for (int i = 0; i < h; i += yStep)
             {
-                sum += ComputeRowDiff(a, ya + i, b, yb + i, endX);
+                double rd = ComputeRowDiff(a, ya + i, b, yb + i, startX, endX);
+                sum += rd;
+                if (rd > maxRowDiff) maxRowDiff = rd;
                 rows++;
             }
             return rows > 0 ? sum / rows : 0;
         }
 
-        private double ComputeOverlapDiff(byte[] prev, int prevStart, byte[] curr, int currStart, int h, int endX)
+        private void ComputeOverlapStats(byte[] prev, int prevStart, byte[] curr, int currStart, int h, int startX, int endX,
+            out double medianErr, out double p75Err, out double matchRatio, out double texAvgErr)
         {
-            int step = Math.Max(4, h / 18);
-            double sum = 0;
-            int rows = 0;
+            // 对小重叠区（如超大单次滚动 80%+）提高采样密度，确保覆盖全部有纹理文字行
+            int step = (h <= 140) ? 2 : Math.Max(2, h / 42);
+            List<double> texErrs = new List<double>(48);
+            List<double> allErrs = new List<double>(48);
+            int texGood = 0;
+            int allGood = 0;
+            double texSum = 0;
+
             for (int i = 0; i < h; i += step)
             {
-                sum += ComputeRowDiff(prev, prevStart + i, curr, currStart + i, endX);
-                rows++;
+                int py = prevStart + i;
+                int cy = currStart + i;
+                double e = ComputeRowDiff(prev, py, curr, cy, startX, endX);
+                allErrs.Add(e);
+                if (e <= 10.0) allGood++;
+
+                // 仅对“至少一帧有纹理/文字”的行做严格校验，彻底杜绝纯白/纯黑行拉低中位数蒙混错位！
+                double vPrev = ComputeRowVariance(prev, py, startX, endX);
+                double vCurr = ComputeRowVariance(curr, cy, startX, endX);
+                if (vPrev > 4.0 || vCurr > 4.0)
+                {
+                    texErrs.Add(e);
+                    texSum += e;
+                    if (e <= 10.0) texGood++;
+                }
             }
-            return rows > 0 ? sum / rows : 0;
+
+            List<double> useList = (texErrs.Count >= 4) ? texErrs : allErrs;
+            if (useList.Count == 0)
+            {
+                medianErr = 0; p75Err = 0; matchRatio = 1.0; texAvgErr = 0;
+                return;
+            }
+            useList.Sort();
+            medianErr = useList[useList.Count / 2];
+            p75Err = useList[(int)Math.Min(useList.Count - 1, useList.Count * 0.75)];
+            matchRatio = (texErrs.Count >= 4)
+                ? (texGood / (double)texErrs.Count)
+                : (allGood / (double)allErrs.Count);
+            if (texErrs.Count >= 4)
+            {
+                // 计算有纹理行截尾均值（去掉最差的 15% 异常行以兼容动态头像/闪烁光标）
+                int keep = Math.Max(1, (int)Math.Round(texErrs.Count * 0.85));
+                double s = 0;
+                for (int i = 0; i < keep; i++) s += texErrs[i];
+                texAvgErr = s / keep;
+            }
+            else
+            {
+                texAvgErr = medianErr;
+            }
         }
 
         /// <summary>
@@ -1032,13 +1321,13 @@ namespace SnapShot
             _toolbar.OnCancel = Close;
             _toolbar.OnFinish = FinishAndCopy;
 
-            // 高频采样（120ms），快速手动滚动和自动滚动都能稳稳抓到重叠帧！
+            // 高频采样（90ms），快速手动滚动和自动滚动都能稳稳抓到重叠帧！
             _captureTimer = new Timer();
-            _captureTimer.Interval = 120;
+            _captureTimer.Interval = 90;
             _captureTimer.Tick += delegate { CaptureStep(); };
 
             _autoScrollTimer = new Timer();
-            _autoScrollTimer.Interval = 280;
+            _autoScrollTimer.Interval = 260;
             _autoScrollTimer.Tick += delegate { AutoScrollStep(); };
 
             _hintHideTimer = new Timer();
@@ -1088,7 +1377,7 @@ namespace SnapShot
             }
             Cursor.Position = new Point(_captureRect.Left + _captureRect.Width / 2,
                 _captureRect.Top + _captureRect.Height / 2);
-            NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_WHEEL, 0, 0, -180, UIntPtr.Zero);
+            NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_WHEEL, 0, 0, -160, UIntPtr.Zero);
         }
 
         private void CaptureStep()

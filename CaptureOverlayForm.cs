@@ -619,15 +619,13 @@ namespace SnapShot
         private string _toastMessage = "";
         private Timer _toastTimer;
 
-        // 顶部模式栏（截图 / 录屏 / 长截图 / 隐藏当前窗口）与录屏底部栏（对齐 QQNT 9.9.38）
+        // 顶部模式栏（截图 / 录屏 / 长截图）与录屏底部栏
         private CaptureTabMode _captureTab = CaptureTabMode.Screenshot;
-        private bool _hideCurrentWindow = false;
         private Rectangle _topBarRect = Rectangle.Empty;
         private Rectangle _topGripRect = Rectangle.Empty;
         private Rectangle _tabShotRect = Rectangle.Empty;
         private Rectangle _tabRecRect = Rectangle.Empty;
         private Rectangle _tabLongRect = Rectangle.Empty;
-        private Rectangle _hideWinRect = Rectangle.Empty;
         private bool _topBarDragged = false;
         private Point _topBarManualPos;
         private Point _dragStartTopBarPos;
@@ -637,6 +635,8 @@ namespace SnapShot
         // 录屏工具栏状态
         private RecordFormat _recordFormat = RecordFormat.Mp4;
         private RecordQuality _recordQuality = RecordQuality.SD;
+        private bool _recordSystemAudio = true;
+        private bool _recordMicAudio = false;
         private Rectangle _recBarRect = Rectangle.Empty;
         private Rectangle _recMp4Rect = Rectangle.Empty;
         private Rectangle _recGifRect = Rectangle.Empty;
@@ -654,11 +654,12 @@ namespace SnapShot
         public Action<Bitmap> OnCopied;
         public Action<Rectangle, Bitmap> OnLongCaptureRequested;
         public Action<Rectangle, RecordFormat, RecordQuality> OnRecordRequested;
-        public Action<bool> OnHideCurrentWindowChanged;
+        public Action<bool, bool> OnRecordAudioChanged;
 
-        public void SetInitialHideCurrentWindow(bool hide)
+        public void SetInitialRecordAudio(bool systemAudio, bool micAudio)
         {
-            _hideCurrentWindow = hide;
+            _recordSystemAudio = systemAudio;
+            _recordMicAudio = micAudio;
         }
 
         public CaptureOverlayForm(Rectangle virtualBounds, List<Rectangle> windowRects)
@@ -1396,7 +1397,6 @@ namespace SnapShot
                 _tabShotRect = Rectangle.Empty;
                 _tabRecRect = Rectangle.Empty;
                 _tabLongRect = Rectangle.Empty;
-                _hideWinRect = Rectangle.Empty;
                 return;
             }
 
@@ -1406,15 +1406,12 @@ namespace SnapShot
             int padX = Sc(8);
             int tabH = Sc(28);
             int tabGap = Sc(4);
-            int sepW = Sc(15);
 
             int wShot = (int)Math.Ceiling(_gBack.MeasureString(Lang.T("截图", "Shot"), _fontBadge).Width) + Sc(22);
             int wRec = (int)Math.Ceiling(_gBack.MeasureString(Lang.T("录屏", "Record"), _fontBadge).Width) + Sc(22);
             int wLong = (int)Math.Ceiling(_gBack.MeasureString(Lang.T("长截图", "Long"), _fontBadge).Width) + Sc(22);
-            string hideTxt = Lang.T("隐藏当前窗口", "Hide window");
-            int wHide = Sc(22) + (int)Math.Ceiling(_gBack.MeasureString(hideTxt, _fontBadge).Width) + Sc(6);
 
-            int totalW = padX + gripW + Sc(4) + wShot + tabGap + wRec + tabGap + wLong + sepW + wHide + padX;
+            int totalW = padX + gripW + Sc(4) + wShot + tabGap + wRec + tabGap + wLong + padX;
             int x, y;
             if (_topBarDragged)
             {
@@ -1438,8 +1435,7 @@ namespace SnapShot
             int ty = y + (h - tabH) / 2;
             _tabShotRect = new Rectangle(cx, ty, wShot, tabH); cx += wShot + tabGap;
             _tabRecRect = new Rectangle(cx, ty, wRec, tabH); cx += wRec + tabGap;
-            _tabLongRect = new Rectangle(cx, ty, wLong, tabH); cx += wLong + sepW;
-            _hideWinRect = new Rectangle(cx, ty, wHide, tabH);
+            _tabLongRect = new Rectangle(cx, ty, wLong, tabH);
         }
 
         private void LayoutRecordBar()
@@ -4076,7 +4072,6 @@ namespace SnapShot
                 else if (_tabShotRect.Contains(pt)) _hoverTopId = "shot";
                 else if (_tabRecRect.Contains(pt)) _hoverTopId = "rec";
                 else if (_tabLongRect.Contains(pt)) _hoverTopId = "long";
-                else if (_hideWinRect.Contains(pt)) _hoverTopId = "hide";
                 else _hoverTopId = "";
             }
             else
@@ -4149,13 +4144,6 @@ namespace SnapShot
                 FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)), ExpandRect(_recBarRect, Sc(10)), ExpandRect(_toolbarRect, Sc(10)) });
                 return true;
             }
-            if (_hideWinRect.Contains(pt))
-            {
-                _hideCurrentWindow = !_hideCurrentWindow;
-                if (OnHideCurrentWindowChanged != null) OnHideCurrentWindowChanged(_hideCurrentWindow);
-                FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)) });
-                return true;
-            }
             return true;
         }
 
@@ -4182,9 +4170,34 @@ namespace SnapShot
                 ShowQualityMenu();
                 return true;
             }
-            if (_recSpeakerRect.Contains(pt) || _recMicRect.Contains(pt))
+            if (_recSpeakerRect.Contains(pt))
             {
-                ShowToast(Lang.T("当前零依赖版仅录制视频画面（无音轨）", "Video-only in this zero-dependency build"));
+                if (_recordFormat == RecordFormat.Gif)
+                {
+                    ShowToast(Lang.T("仅 MP4 格式支持录制音频", "Audio is only supported in MP4 mode"));
+                    return true;
+                }
+                _recordSystemAudio = !_recordSystemAudio;
+                if (OnRecordAudioChanged != null) OnRecordAudioChanged(_recordSystemAudio, _recordMicAudio);
+                ShowToast(_recordSystemAudio
+                    ? Lang.T("已开启系统声音", "System audio enabled")
+                    : Lang.T("已静音系统声音", "System audio muted"));
+                FlushDirty(new Rectangle[] { ExpandRect(_recBarRect, Sc(10)) });
+                return true;
+            }
+            if (_recMicRect.Contains(pt))
+            {
+                if (_recordFormat == RecordFormat.Gif)
+                {
+                    ShowToast(Lang.T("仅 MP4 格式支持录制音频", "Audio is only supported in MP4 mode"));
+                    return true;
+                }
+                _recordMicAudio = !_recordMicAudio;
+                if (OnRecordAudioChanged != null) OnRecordAudioChanged(_recordSystemAudio, _recordMicAudio);
+                ShowToast(_recordMicAudio
+                    ? Lang.T("已开启麦克风", "Microphone enabled")
+                    : Lang.T("已静音麦克风", "Microphone muted"));
+                FlushDirty(new Rectangle[] { ExpandRect(_recBarRect, Sc(10)) });
                 return true;
             }
             if (_recStartRect.Contains(pt))
@@ -4194,9 +4207,8 @@ namespace SnapShot
             }
             if (_recExitRect.Contains(pt))
             {
-                _captureTab = CaptureTabMode.Screenshot;
-                LayoutToolbars();
-                FlushDirty(new Rectangle[] { ExpandRect(_topBarRect, Sc(10)), ExpandRect(_recBarRect, Sc(10)), ExpandRect(_toolbarRect, Sc(10)), ExpandRect(_selRect, Sc(12)) });
+                if (_qualityMenu != null && !_qualityMenu.IsDisposed) _qualityMenu.Close();
+                Close();
                 return true;
             }
             return true;
@@ -4376,9 +4388,7 @@ namespace SnapShot
             {
                 RecordQuality q = qs[i];
                 if (_recordQuality == q) selIdx = i;
-                string extra = (_recordFormat == RecordFormat.Mp4)
-                    ? (q == RecordQuality.SD ? " (15fps)" : (q == RecordQuality.HD ? " (24fps)" : " (30fps)"))
-                    : (q == RecordQuality.SD ? " (10fps)" : (q == RecordQuality.HD ? " (15fps)" : " (20fps)"));
+                string extra = (q == RecordQuality.SD ? " (24fps)" : (q == RecordQuality.HD ? " (30fps)" : " (60fps)"));
                 labels[i] = GetRecordQualityLabel(q) + extra;
             }
             Rectangle mon = Screen.FromRectangle(new Rectangle(
@@ -4467,42 +4477,6 @@ namespace SnapShot
             DrawTopTab(g, _tabShotRect, Lang.T("截图", "Shot"), _captureTab == CaptureTabMode.Screenshot, _hoverTopId == "shot");
             DrawTopTab(g, _tabRecRect, Lang.T("录屏", "Record"), _captureTab == CaptureTabMode.Record, _hoverTopId == "rec");
             DrawTopTab(g, _tabLongRect, Lang.T("长截图", "Long"), _captureTab == CaptureTabMode.LongCapture, _hoverTopId == "long");
-
-            // 分隔线
-            int sepX = _tabLongRect.Right + Sc(7);
-            g.FillRectangle(_brushSep, sepX, _topBarRect.Y + Sc(11), Math.Max(1, Sc(1)), _topBarRect.Height - Sc(22));
-
-            // 隐藏当前窗口 蓝底圆圈对勾复选框
-            float cbD = Sc(16);
-            float cbX = _hideWinRect.X + Sc(2);
-            float cbY = _hideWinRect.Y + (_hideWinRect.Height - cbD) / 2f;
-            if (_hideCurrentWindow)
-            {
-                using (SolidBrush cb = new SolidBrush(Color.FromArgb(0, 120, 255)))
-                {
-                    g.FillEllipse(cb, cbX, cbY, cbD, cbD);
-                }
-                using (Pen cp = new Pen(Color.FromArgb(20, 22, 26), Math.Max(1.8f, 1.8f * _s)))
-                {
-                    cp.StartCap = LineCap.Round; cp.EndCap = LineCap.Round; cp.LineJoin = LineJoin.Round;
-                    g.DrawLines(cp, new PointF[]
-                    {
-                        new PointF(cbX + cbD * 0.27f, cbY + cbD * 0.52f),
-                        new PointF(cbX + cbD * 0.44f, cbY + cbD * 0.70f),
-                        new PointF(cbX + cbD * 0.75f, cbY + cbD * 0.34f)
-                    });
-                }
-            }
-            else
-            {
-                using (Pen rp = new Pen(_hoverTopId == "hide" ? Color.White : Color.FromArgb(160, 165, 175), Math.Max(1.4f, 1.4f * _s)))
-                {
-                    g.DrawEllipse(rp, cbX + 1f, cbY + 1f, cbD - 2f, cbD - 2f);
-                }
-            }
-            string hideTxt = Lang.T("隐藏当前窗口", "Hide window");
-            SizeF hsz = g.MeasureString(hideTxt, _fontBadge);
-            g.DrawString(hideTxt, _fontBadge, _brushText, cbX + cbD + Sc(6), _hideWinRect.Y + (_hideWinRect.Height - hsz.Height) / 2f + 0.5f);
         }
 
         private void DrawTopTab(Graphics g, Rectangle r, string text, bool active, bool hover)
@@ -4560,9 +4534,11 @@ namespace SnapShot
             g.DrawString(qTxt, _fontBadge, _brushText, _recQualityRect.X + Sc(6), _recQualityRect.Y + (_recQualityRect.Height - qsz.Height) / 2f + 0.5f);
             DrawChevronDown(g, _recQualityRect.Right - Sc(10), _recQualityRect.Y + _recQualityRect.Height / 2f);
 
-            // 扬声器 & 麦克风（带静音斜线，诚实提示当前为纯视频录制）
-            DrawAudioDropdownIcon(g, _recSpeakerRect, true, _hoverRecId == "speaker");
-            DrawAudioDropdownIcon(g, _recMicRect, false, _hoverRecId == "mic");
+            // 扬声器 & 麦克风真实开关（仅 MP4 录制音轨）
+            bool spkOn = (_recordFormat == RecordFormat.Mp4) && _recordSystemAudio;
+            bool micOn = (_recordFormat == RecordFormat.Mp4) && _recordMicAudio;
+            DrawAudioDropdownIcon(g, _recSpeakerRect, true, spkOn, _hoverRecId == "speaker");
+            DrawAudioDropdownIcon(g, _recMicRect, false, micOn, _hoverRecId == "mic");
 
             // 开始录制蓝底胶囊
             Color startBg = (_hoverRecId == "start") ? Color.FromArgb(24, 138, 255) : Color.FromArgb(0, 120, 255);
@@ -4632,7 +4608,7 @@ namespace SnapShot
             }
         }
 
-        private void DrawAudioDropdownIcon(Graphics g, Rectangle r, bool isSpeaker, bool hover)
+        private void DrawAudioDropdownIcon(Graphics g, Rectangle r, bool isSpeaker, bool enabled, bool hover)
         {
             if (hover)
             {
@@ -4641,9 +4617,9 @@ namespace SnapShot
                     g.FillPath(_brushHoverBg, hp);
                 }
             }
-            float cx = r.X + Sc(11);
+            float cx = r.X + Sc(12);
             float cy = r.Y + r.Height / 2f;
-            Color ic = Color.FromArgb(145, 150, 160);
+            Color ic = enabled ? Color.FromArgb(242, 245, 250) : Color.FromArgb(132, 138, 148);
             using (Pen p = new Pen(ic, Math.Max(1.4f, 1.4f * _s)))
             {
                 p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
@@ -4658,6 +4634,10 @@ namespace SnapShot
                         new PointF(cx - Sc(2.5f), cy + Sc(2.5f)),
                         new PointF(cx - Sc(5), cy + Sc(2.5f))
                     });
+                    if (enabled)
+                    {
+                        g.DrawArc(p, cx + Sc(1.5f), cy - Sc(3.5f), Sc(4.5f), Sc(7f), -60, 120);
+                    }
                 }
                 else
                 {
@@ -4665,8 +4645,14 @@ namespace SnapShot
                     g.DrawArc(p, cx - Sc(4.8f), cy - Sc(2.5f), Sc(9.6f), Sc(7), 0, 180);
                     g.DrawLine(p, cx, cy + Sc(4.5f), cx, cy + Sc(6.5f));
                 }
-                // 静音斜线（明确提示未录制音频）
-                g.DrawLine(p, cx - Sc(5.5f), cy - Sc(5.5f), cx + Sc(5.5f), cy + Sc(5.5f));
+                if (!enabled)
+                {
+                    using (Pen mp = new Pen(Color.FromArgb(236, 82, 88), Math.Max(1.5f, 1.5f * _s)))
+                    {
+                        mp.StartCap = LineCap.Round; mp.EndCap = LineCap.Round;
+                        g.DrawLine(mp, cx - Sc(5.5f), cy - Sc(5.5f), cx + Sc(5.5f), cy + Sc(5.5f));
+                    }
+                }
             }
             DrawChevronDown(g, r.Right - Sc(8), cy);
         }
